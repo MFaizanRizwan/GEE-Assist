@@ -86,21 +86,23 @@ function InitializeSetup(): Boolean;
 var
   Waited: Integer;
 begin
-  Waited := 0;
-  while CheckForMutexes(AppMutex) and (Waited < 120) do
-  begin
-    Sleep(500);
-    Waited := Waited + 1;
-  end;
   Result := True;
-  if CheckForMutexes(AppMutex) then
+  if WizardSilent() then
   begin
-    if WizardSilent() then
-      Result := False
-    else
-      Result := MsgBox('GEE-Assist is still open. Close it, then click OK to continue.',
+    { an update: the app is closing by itself; give it up to a minute }
+    Waited := 0;
+    while CheckForMutexes(AppMutex) and (Waited < 120) do
+    begin
+      Sleep(500);
+      Waited := Waited + 1;
+    end;
+    Result := not CheckForMutexes(AppMutex);
+  end
+  else
+    { installed by hand while the app is open: ask the user to close it }
+    while Result and CheckForMutexes(AppMutex) do
+      Result := MsgBox('GEE-Assist is open. Close it, then click OK to continue.',
                        mbInformation, MB_OKCANCEL) = IDOK;
-  end;
 end;
 
 function InitializeUninstall(): Boolean;

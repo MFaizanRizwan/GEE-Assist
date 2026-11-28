@@ -18,7 +18,11 @@ import json
 import os
 from pathlib import Path
 
-SETTINGS_FILE = Path(__file__).resolve().parents[1] / "workspace" / "layout.json"
+from backend.config.paths import DATA_ROOT
+
+# With the other settings in the user's data folder: in the installed app, next to the program
+# files it could not be written (Program Files) and every update would wipe it.
+SETTINGS_FILE = DATA_ROOT / "workspace" / "layout.json"
 
 LAYOUTS = {                     # name -> label shown to the user
     "classical": "Layout 1",

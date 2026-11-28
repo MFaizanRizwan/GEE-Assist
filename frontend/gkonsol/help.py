@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from backend.config.paths import BUNDLE_ROOT
 from frontend.gkonsol import text
 from frontend.gkonsol.command import Command, Registry
 from frontend.gkonsol.text import Line, Span
@@ -18,7 +19,8 @@ NOT_A_SHELL = ("Its commands run inside GEE-Assist only: they are not Windows, P
 KEYS = ("Tab completes  ·  ↑ ↓ history  ·  Ctrl+C stops a command  ·  Ctrl+L clears  ·  "
         "Ctrl+` shows or hides the terminal")
 # Every command, with examples: opened by Terminal → Command reference.
-REFERENCE_FILE = Path(__file__).resolve().parents[2] / "docs" / "GKONSOL.md"
+# BUNDLE_ROOT: the project in development, the app's bundled files when installed (see GEE-Assist.spec)
+REFERENCE_FILE = BUNDLE_ROOT / "docs" / "GKONSOL.md"
 
 
 def overview(registry: Registry, is_admin: bool) -> list[Line]:
