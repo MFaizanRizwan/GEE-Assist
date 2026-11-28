@@ -89,7 +89,19 @@ def _write_version(argv: list[str]) -> bool:
     return True
 
 
+def _give_streams_somewhere_to_go() -> None:
+    """The installed app has no console, so sys.stdout and sys.stderr are None; anything that
+    writes or flushes them (a library's warning, a progress bar) would crash it. Send them to
+    nowhere instead."""
+    import os
+
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
 if __name__ == "__main__":
+    _give_streams_somewhere_to_go()
     if _write_version(sys.argv) or _self_check(sys.argv):
         sys.exit(0)
     _running = _hold_running_mutex()   # kept for the life of the app

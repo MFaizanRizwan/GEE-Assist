@@ -512,15 +512,78 @@ MIDNIGHT: dict[str, str] = {   # Midnight, electric blue & cantaloupe (dark): GE
     "BUTTON_HOVER": "#5A9BFF",
 }
 
+# Ocean teal ground, court blue text (a pale tint for body text, the blue itself for headings and
+# links), lime acid for buttons, animation and effects. Generated and contrast-checked like those above.
+OCEAN_TEAL: dict[str, str] = {   # Ocean teal, court blue & lime acid (dark)
+    "WHITE": "#12414B",
+    "INK": "#EEF4FF",
+    "TEXT": "#DCE8FF",
+    "MUTED": "#9BB3C5",
+    "SUBTLE": "#7794A5",
+    "BORDER": "#2E5864",
+    "BORDER_STRONG": "#3E6673",
+    "BORDER_HOVER": "#577A88",
+    "FIELD_BG": "#08292D",
+    "DISABLED_BG": "#1A4852",
+    "LEAF": "#C6F135",
+    "LEAF_DARK": "#D7F86E",
+    "OCEAN": "#7FB0FF",
+    "OCEAN_DARK": "#96BEFF",
+    "MINT": "#24505B",
+    "SKY": "#1E4B56",
+    "FOAM": "#12414B",
+    "PAGE_BG": "#093034",
+    "HEADER_GREEN": "#204D58",
+    "HEADER_BLUE": "#215164",
+    "HEADER_LINE": "#2E5864",
+    "ERROR": "#FF9A8F",
+    "ERROR_BG": "#38484E",
+    "SUCCESS": "#C6F135",
+    "SUCCESS_BG": "#285648",
+    "INFO_BG": "#215164",
+    "ERROR_BORDER": "#715253",
+    "SUCCESS_BORDER": "#517F43",
+    "INFO_BORDER": "#3E6D93",
+    "ERROR_FIELD_BG": "#1C2E31",
+    "PRIMARY_TEXT": "#06262B",
+    "PRIMARY_DISABLED_TEXT": "#6D8C9C",
+    "PRIMARY_DISABLED_FROM": "#325C68",
+    "PRIMARY_DISABLED_TO": "#325C68",
+    "ACCENT_FROM": "#C6F135",
+    "ACCENT_TO": "#C6F135",
+    "ACCENT_FROM_HOVER": "#D7F86E",
+    "ACCENT_TO_HOVER": "#D7F86E",
+    "ACCENT_TEXT": "#06262B",
+    "ACCENT_SOFT": "#2B5A48",
+    "OPEN_BUTTON_TOP": "#D7F86E",
+    "PAGE_GRADIENT_TOP": "#093034",
+    "PAGE_GRADIENT_MIDDLE": "#0E3840",
+    "PAGE_GRADIENT_BOTTOM": "#1A4852",
+    "HERO_TOP": "#0F3C44",
+    "HERO_MIDDLE": "#1E4B56",
+    "HERO_BOTTOM": "#24505B",
+    "TILE_DISABLED_BG": "#0E3840",
+    "PROGRESS_TRACK": "#325C68",
+    "PROGRESS_PAUSED": "#95AEC0",
+    "PROGRESS_FAILED": "#E0837A",
+    "TABLE_LINE": "#224E59",
+    "CHART_GRID": "#26525D",
+    "SHADOW": "#000000",
+    "SPLASH_BG": "#FFFFFF",
+    "BUTTON": "#C6F135",
+    "BUTTON_HOVER": "#D7F86E",
+}
+
 PALETTES = {
     "light": LIGHT, "dark-green": DARK_GREEN, "dark-grey": DARK_GREY,
     "indigo": INDIGO, "navy": NAVY, "bone": BONE, "seal": SEAL, "midnight": MIDNIGHT,
+    "ocean-teal": OCEAN_TEAL,
 }
 # Themes with light text on a dark ground (the rest are light grounds with dark text).
-DARK_THEMES = frozenset({"dark-green", "dark-grey", "indigo", "navy", "midnight"})
+DARK_THEMES = frozenset({"dark-green", "dark-grey", "indigo", "navy", "midnight", "ocean-teal"})
 # Themes built from three colours: every layout takes its surfaces from them (no fixed console
 # colours), and their third colour is kept for buttons, animation and effects.
-THREE_COLOUR_THEMES = frozenset({"indigo", "navy", "bone", "seal", "midnight"})
+THREE_COLOUR_THEMES = frozenset({"indigo", "navy", "bone", "seal", "midnight", "ocean-teal"})
 
 # The theme at start-up is the saved choice (``GEE_ASSIST_THEME`` overrides it, e.g. for the
 # tests). Changing it later goes through set_theme() below: it applies at once, with no restart.

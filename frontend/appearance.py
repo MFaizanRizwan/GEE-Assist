@@ -25,6 +25,7 @@ THEMES = {                      # name -> label shown to the user
     "bone": "Skeleton cream, black & green",
     "seal": "Seal blue, navy & crimson",
     "midnight": "Midnight, electric blue & cantaloupe",   # GEE-Assist-Web's default dark theme
+    "ocean-teal": "Ocean teal, court blue & lime acid",
 }
 DEFAULT_THEME = "light"
 

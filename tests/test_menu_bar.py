@@ -123,8 +123,8 @@ def test_view_menu_has_a_theme_switcher_set_to_light(bar):
     assert _items(bar.theme_menu) == ["Light", "Dark – blue-green", "Dark – grey", "Indigo, celadon & gold",
                                       "Navy, cream & coral", "Skeleton cream, black & green",
                                       "Seal blue, navy & crimson",
-                                      "Midnight, electric blue & cantaloupe"]
-    assert [a.isChecked() for a in bar.theme_menu.actions()] == [True] + [False] * 7  # light by default
+                                      "Midnight, electric blue & cantaloupe", "Ocean teal, court blue & lime acid"]
+    assert [a.isChecked() for a in bar.theme_menu.actions()] == [True] + [False] * 8  # light by default
 
 
 def test_choosing_another_theme_asks_for_it(bar):

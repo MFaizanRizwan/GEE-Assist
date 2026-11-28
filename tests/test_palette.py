@@ -9,7 +9,7 @@ import pytest
 
 from frontend import palette
 
-DARK = [palette.DARK_GREEN, palette.DARK_GREY, palette.INDIGO, palette.NAVY, palette.MIDNIGHT]
+DARK = [palette.DARK_GREEN, palette.DARK_GREY, palette.INDIGO, palette.NAVY, palette.MIDNIGHT, palette.OCEAN_TEAL]
 LIGHT_GROUNDS = [palette.LIGHT, palette.BONE, palette.SEAL]  # dark text on a light ground
 
 
@@ -33,11 +33,11 @@ def test_every_palette_names_the_same_colours():
 
 
 def test_dark_and_light_themes_are_told_apart():
-    assert palette.DARK_THEMES == {"dark-green", "dark-grey", "indigo", "navy", "midnight"}
+    assert palette.DARK_THEMES == {"dark-green", "dark-grey", "indigo", "navy", "midnight", "ocean-teal"}
     assert set(palette.PALETTES) - palette.DARK_THEMES == {"light", "bone", "seal"}
 
 
-@pytest.mark.parametrize("colours", DARK, ids=["dark-green", "dark-grey", "indigo", "navy", "midnight"])
+@pytest.mark.parametrize("colours", DARK, ids=["dark-green", "dark-grey", "indigo", "navy", "midnight", "ocean-teal"])
 def test_dark_text_and_buttons_are_light_and_readable(colours):
     for surface in ("WHITE", "PAGE_BG", "FIELD_BG"):
         for text in ("INK", "TEXT", "MUTED", "LEAF", "OCEAN", "ERROR", "SUCCESS"):

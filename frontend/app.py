@@ -126,7 +126,8 @@ def finish(code: int) -> int:
 
     if not task_worker.shutdown(timeout_ms=3000):
         logging.shutdown()
-        sys.stdout.flush()
-        sys.stderr.flush()
+        for stream in (sys.stdout, sys.stderr):   # None in the installed app: it has no console
+            if stream is not None:
+                stream.flush()
         os._exit(code)
     return code
