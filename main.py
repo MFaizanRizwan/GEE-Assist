@@ -43,7 +43,7 @@ def _self_check(argv: list[str]) -> bool:
 
     from backend.config.paths import BUNDLE_ROOT
 
-    failures, checked = [], 0
+    failures, checked, modules = [], 0, []
 
     def attempt(label, action):
         nonlocal checked
@@ -58,6 +58,7 @@ def _self_check(argv: list[str]) -> bool:
     for root in ("backend", "frontend"):
         package = importlib.import_module(root)
         for info in pkgutil.walk_packages(package.__path__, root + "."):
+            modules.append(info.name)
             attempt(f"module {info.name}", lambda name=info.name: importlib.import_module(name))
     for relative in DATA_FILES:
         def exists(relative=relative):
@@ -66,7 +67,10 @@ def _self_check(argv: list[str]) -> bool:
         attempt(f"file {relative}", exists)
     attempt("spaCy model loads", lambda: importlib.import_module("spacy").load("en_core_web_sm"))
     index = argv.index("--self-check")
-    report = "\n".join([f"checked {checked}", f"failed {len(failures)}", *failures]) + "\n"
+    # the module list lets a build be compared with the source: a module left out of a build is
+    # not listed at all, so it could not fail above
+    report = "\n".join([f"checked {checked}", f"failed {len(failures)}", *failures,
+                        *(f"has {name}" for name in sorted(modules))]) + "\n"
     if index + 1 < len(argv):
         with open(argv[index + 1], "w", encoding="utf-8") as out:
             out.write(report)
