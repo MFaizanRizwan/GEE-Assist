@@ -84,7 +84,11 @@ def main() -> None:
     ext_modules = cythonize(
         extensions,
         build_dir=str(WORK),  # generated .c files go here, not into dist/
-        compiler_directives={"language_level": "3"},
+        # annotation_typing off: type hints stay hints, as in Python. On (Cython's default), a
+        # parameter hinted ``float`` became a C double, so passing it a NumPy array raised
+        # "only length-1 arrays can be converted to Python scalars": DEM contours failed in the
+        # installed app only (terrain_service._interp_array), never from source.
+        compiler_directives={"language_level": "3", "annotation_typing": False},
         quiet=True,
     )
 

@@ -384,3 +384,69 @@ def test_the_boundaries_can_be_drawn_as_a_one_colour_map(page):
     assert page.world.sent[-1] == "setBoundaryStyle(true, \"#c0392b\", 0.8)"
     page.boundary_style_box.setCurrentIndex(page.boundary_style_box.findData("outline"))
     assert page.world.sent[-1].startswith("setBoundaryStyle(false") and not page.fill_opacity.isEnabled()
+
+
+def _river(tmp_path, name="rivers"):
+    path = tmp_path / f"{name}.shp"
+    w = shapefile.Writer(str(path), shapeType=shapefile.POLYLINE)
+    w.field("NAME", "C")
+    w.line([[[-0.2, 0.5], [0.5, 0.45], [1.2, 0.55]]])
+    w.record("Ravi")
+    w.close()
+    path.with_suffix(".prj").write_text(
+        'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
+        'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]')
+    return path
+
+
+def test_vector_layers_overlay_the_boundaries_each_with_its_own_toggle(page, tmp_path):
+    """The boundaries are layer 1; rivers and places added on top are layers 2 and 3."""
+    page.load_boundaries(str(_districts(tmp_path)))
+    page.load_overlay(str(_river(tmp_path)))
+    page.load_overlay(str(write_points(tmp_path / "places.shp")))
+    assert page.layer_toggles["boundaries"].text() == "Layer 1 · districts (areas)"
+    assert [t.text() for t in page.overlay_toggles] == ["Layer 2 · rivers", "Layer 3 · places"]
+    assert page._boundary is not None and len(page.overlays) == 2                      # nothing replaced
+    sent = [s for s in page.world.sent if s.startswith("setOverlay(")]
+    assert sent[0].startswith("setOverlay(0,") and sent[1].startswith("setOverlay(1,")
+    assert '\\"MultiLineString\\"' in sent[0] and '\\"MultiPoint\\"' in sent[1]
+
+    page.overlay_toggles[0].setChecked(False)                                        # hide the rivers
+    assert page.world.sent[-1] == "setOverlayVisible(0, false)"
+    assert [layer.name for layer, _colour in page.visible_overlays()] == ["places"]
+    page.overlay_toggles[0].setChecked(True)
+
+    page.load(str(write_points(tmp_path / "wells.shp")))
+    page.run()
+    spec = page.layout_spec()
+    assert [kind for kind, _parts, _colour in spec.overlays] == ["polyline", "point"]   # into the PDF, in order
+    page.clear_overlays()
+    assert page.overlays == [] and page.overlay_toggles == [] and page.world.sent[-1] == "clearOverlays()"
+
+
+def test_the_pdf_draws_the_added_layers_over_the_surface(tmp_path):
+    from PyQt6.QtCore import QPointF  # noqa: F401
+    pymupdf = pytest.importorskip("pymupdf")
+    from frontend.views.map_layout_dialog import MapLayoutDialog
+    from tests.test_map_layout_dialog import _spec
+
+    spec = _spec(context=False)
+    spec.boundary_rings, spec.selected_rings, spec.points = [], [], []
+    spec.overlays = [("polyline", [[(73.0, 31.45), (73.3, 31.45)]], "#0000FF")]     # a river across the map
+    dialog = MapLayoutDialog(spec)
+    for key in ("legend", "north", "scale", "title", "note"):
+        dialog.toggles[key].setChecked(False)
+    assert dialog.toggles["overlays"].isVisibleTo(dialog)
+    point = dialog.frame_item.to_page(73.15, 31.45)
+
+    def colour_at(pdf):
+        page_ = pymupdf.open(pdf)[0]
+        pix = page_.get_pixmap(dpi=144)
+        return pix.pixel(int(point.x() * pix.width / page_.rect.width), int(point.y() * pix.height / page_.rect.height))
+
+    river = colour_at(dialog.export(str(tmp_path / "with.pdf")))
+    assert river[2] > river[0] + 60                     # blue over the red surface
+    dialog.toggles["overlays"].setChecked(False)
+    plain = colour_at(dialog.export(str(tmp_path / "without.pdf")))
+    assert plain[0] > plain[2]                          # only the surface
+    dialog.deleteLater()

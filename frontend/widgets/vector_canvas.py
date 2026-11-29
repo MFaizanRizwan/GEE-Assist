@@ -6,6 +6,10 @@ geographic coordinates to screen pixels (latitude grows upward, so the y axis is
 It reports the feature under the pointer (``feature_hovered``) and the one clicked
 (``feature_clicked``) by their index in the layer.
 
+Several layers can be overlaid (``add_layer``): layer 1 is drawn first, each next one on top
+(e.g. a country's boundaries, then its rivers), each in its own colours and each shown or
+hidden on its own. Picking, the selection and the colours apply to the *active* layer.
+
 Why it is drawn the way it is
 -----------------------------
 Admin-boundary and OpenStreetMap layers have hundreds of thousands of vertices. Painting
@@ -81,6 +85,20 @@ class _Picture:
         self.key = key               # (width, height, pixel ratio, style version)
 
 
+class _CanvasLayer:
+    """One overlaid layer: its data, its geometry as arrays, its colours and whether it shows."""
+
+    def __init__(self, layer: VectorLayerDTO, fill: QColor, outline: QColor):
+        self.layer = layer
+        self.geo = [[np.asarray(ring, dtype="float64").reshape(-1, 2) for ring in feature.parts if ring]
+                    for feature in layer.features]
+        self.bounds = np.array([f.bounds for f in layer.features], dtype="float64").reshape(-1, 4)
+        self.groups = [_island_groups(rings) if f.kind == POLYGON else []
+                       for rings, f in zip(self.geo, layer.features)]
+        self.fill, self.outline = QColor(fill), QColor(outline)
+        self.visible = True
+
+
 class _Relay(QObject):
     """Brings a picture painted on the worker thread back to the UI thread (queued signal)."""
 
@@ -96,10 +114,8 @@ class VectorCanvas(QWidget):
         self.setMouseTracking(True)
         self.setMinimumSize(200, 200)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._layer: VectorLayerDTO | None = None
-        self._geo: list[list[np.ndarray]] = []          # per feature: list of rings as (N, 2) lon/lat arrays
-        self._bounds = np.zeros((0, 4))                 # per feature: lon/lat bounds (for culling, picking)
-        self._groups: list[list[tuple]] = []            # per polygon: (bounds, [outer, holes...]) per island
+        self._layers: list[_CanvasLayer] = []          # layer 1 first (drawn at the bottom)
+        self._active = -1                               # the layer picking and colours apply to
         self._zoom = 1.0
         self._pan = QPointF(0.0, 0.0)
         self._selected = -1
@@ -127,25 +143,84 @@ class VectorCanvas(QWidget):
         self._selected_cache: tuple | None = None
 
     # ------------------------------------------------------------- data & style
+    # the active layer's data (what picking, the selection and zooming use)
+    @property
+    def _layer(self) -> VectorLayerDTO | None:
+        return self._layers[self._active].layer if 0 <= self._active < len(self._layers) else None
+
+    @property
+    def _geo(self) -> list[list[np.ndarray]]:
+        return self._layers[self._active].geo if self._layer is not None else []
+
+    @property
+    def _bounds(self) -> np.ndarray:
+        return self._layers[self._active].bounds if self._layer is not None else np.zeros((0, 4))
+
+    @property
+    def _groups(self) -> list[list[tuple]]:
+        return self._layers[self._active].groups if self._layer is not None else []
+
     def set_layer(self, layer: VectorLayerDTO | None) -> None:
-        self._layer = layer
+        """Show only ``layer`` (None: nothing)."""
+        self._layers = []
+        self._active = -1
+        if layer is not None:
+            self.add_layer(layer)
+            return
         self._selected = -1
         self._hover = -1
-        self._geo = []
-        if layer is not None:
-            for feature in layer.features:
-                self._geo.append([np.asarray(ring, dtype="float64").reshape(-1, 2) for ring in feature.parts if ring])
-            self._bounds = np.array([f.bounds for f in layer.features], dtype="float64").reshape(-1, 4)
-            self._groups = [_island_groups(rings) if f.kind == POLYGON else []
-                            for rings, f in zip(self._geo, layer.features)]
-        else:
-            self._bounds = np.zeros((0, 4))
-            self._groups = []
         self._restyle()
         self.fit()
 
-    def set_colours(self, fill: QColor, outline: QColor) -> None:
+    def add_layer(self, layer: VectorLayerDTO, fill: QColor | None = None, outline: QColor | None = None) -> int:
+        """Overlay ``layer`` on top of the others; it becomes the active layer. Returns its index."""
+        self._layers.append(_CanvasLayer(layer, fill or self._fill, outline or self._outline))
+        self._active = len(self._layers) - 1
+        self._selected = -1
+        self._hover = -1
+        self._restyle()
+        self.fit()
+        return self._active
+
+    def clear_layers(self) -> None:
+        self.set_layer(None)
+
+    def layer_count(self) -> int:
+        return len(self._layers)
+
+    def layer_at(self, index: int) -> VectorLayerDTO:
+        return self._layers[index].layer
+
+    def active_layer(self) -> int:
+        return self._active
+
+    def set_active_layer(self, index: int) -> None:
+        if 0 <= index < len(self._layers) and index != self._active:
+            self._active = index
+            self._selected = -1
+            self._hover = -1
+            self._selected_cache = None
+            self.update()
+
+    def set_layer_visible(self, index: int, on: bool) -> None:
+        if 0 <= index < len(self._layers) and self._layers[index].visible != on:
+            self._layers[index].visible = on
+            if not on and index == self._active:
+                self._selected = -1
+            self._restyle()
+
+    def layer_visible(self, index: int) -> bool:
+        return self._layers[index].visible
+
+    def layer_colours(self, index: int) -> tuple[QColor, QColor]:
+        return QColor(self._layers[index].fill), QColor(self._layers[index].outline)
+
+    def set_colours(self, fill: QColor, outline: QColor, index: int | None = None) -> None:
+        """The colours of layer ``index`` (default: the active layer)."""
         self._fill, self._outline = QColor(fill), QColor(outline)
+        index = self._active if index is None else index
+        if 0 <= index < len(self._layers):
+            self._layers[index].fill, self._layers[index].outline = QColor(fill), QColor(outline)
         self._restyle()
 
     def set_point_size(self, size: int) -> None:
@@ -215,7 +290,12 @@ class VectorCanvas(QWidget):
 
     # ------------------------------------------------------------- transform
     def _padded_bounds(self) -> tuple[float, float, float, float]:
-        minx, miny, maxx, maxy = self._layer.bounds
+        """Every layer's extent together (hiding one does not move the view)."""
+        if not self._layers:
+            return -0.5, -0.5, 0.5, 0.5
+        extents = np.array([entry.layer.bounds for entry in self._layers], dtype="float64")
+        minx, miny = extents[:, 0].min(), extents[:, 1].min()
+        maxx, maxy = extents[:, 2].max(), extents[:, 3].max()
         if maxx - minx <= 0:
             minx, maxx = minx - 0.5, maxx + 0.5
         if maxy - miny <= 0:
@@ -254,14 +334,18 @@ class VectorCanvas(QWidget):
         mx, my = int(width * PICTURE_MARGIN), int(height * PICTURE_MARGIN)
         transform = self._transform(self._pan)
         scale, ox, oy = transform
-        # the features that reach the picture, from their lon/lat bounds (no geometry needed)
-        bounds = self._bounds
+        # per shown layer, bottom first: the features that reach the picture (from their bounds)
         left, right = (-mx - ox) / scale, (width + mx - ox) / scale
         top, bottom = (oy + my) / scale, (oy - height - my) / scale        # latitudes
-        visible = np.nonzero((bounds[:, 2] >= left) & (bounds[:, 0] <= right)
-                             & (bounds[:, 3] >= bottom) & (bounds[:, 1] <= top))[0] if len(bounds) else []
-        geo, kinds = self._geo, [f.kind for f in self._layer.features]
-        style = _Style(self._fill, self._outline, self._point_size)
+        jobs = []
+        for entry in self._layers:
+            if not entry.visible:
+                continue
+            bounds = entry.bounds
+            visible = np.nonzero((bounds[:, 2] >= left) & (bounds[:, 0] <= right)
+                                 & (bounds[:, 3] >= bottom) & (bounds[:, 1] <= top))[0] if len(bounds) else []
+            jobs.append((entry.geo, [f.kind for f in entry.layer.features], visible,
+                         _Style(entry.fill, entry.outline, self._point_size)))
         key = self._picture_key()
 
         def paint() -> _Picture:
@@ -272,9 +356,10 @@ class VectorCanvas(QWidget):
             painter = QPainter(image)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.translate(mx, my)
-            for index in visible:
-                cached = _cache_feature(geo[index], kinds[index], scale, ox, oy)
-                _draw_feature(painter, cached, style)
+            for geo, kinds, visible, style in jobs:
+                for index in visible:
+                    cached = _cache_feature(geo[index], kinds[index], scale, ox, oy)
+                    _draw_feature(painter, cached, style)
             painter.end()
             return _Picture(image, transform, QPointF(-mx, -my), key)
 
@@ -285,7 +370,7 @@ class VectorCanvas(QWidget):
         self._picture = self._render_job()()
 
     def _render_in_background(self) -> None:
-        if self._layer is None or self._dragging:
+        if not self._layers or self._dragging:
             return
         if self._rendering:           # one at a time: ask again once this one is done
             self._render_timer.start()
@@ -315,7 +400,7 @@ class VectorCanvas(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt API)
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(theme.FIELD_BG))
-        if self._layer is None or not self._geo:
+        if not any(entry.geo for entry in self._layers):
             painter.setPen(QColor(theme.MUTED))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Open a shapefile to see it here.")
             return
@@ -334,7 +419,7 @@ class VectorCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, abs(ratio - 1) > 1e-9)
         painter.drawImage(picture.origin, picture.image)
         painter.restore()
-        if 0 <= self._selected < len(self._geo):
+        if 0 <= self._selected < len(self._geo) and self._layers[self._active].visible:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             self._draw_selected(painter)
 
@@ -374,7 +459,7 @@ class VectorCanvas(QWidget):
 
     # ------------------------------------------------------------- mouse
     def wheelEvent(self, event) -> None:  # noqa: N802 (Qt API)
-        if self._layer is None:
+        if not self._layers:
             return
         pos = event.position()
         before = self._to_geo(pos.x(), pos.y())
@@ -437,7 +522,7 @@ class VectorCanvas(QWidget):
     def _feature_at(self, pos: QPointF) -> int:
         """The topmost feature under ``pos`` (widget coordinates), or -1. Tested in lon/lat
         against the original geometry, with the screen tolerance turned into degrees."""
-        if self._layer is None or not self._geo:
+        if self._layer is None or not self._geo or not self._layers[self._active].visible:
             return -1
         scale = self._transform(self._pan)[0]
         if scale <= 0:

@@ -115,3 +115,52 @@ def test_bad_file_shows_an_error_and_clears(page, tmp_path):
     assert page._layer is None
     assert page.table.rowCount() == 0
     assert not page.fit_button.isEnabled()
+
+
+def _write_river(path):
+    import shapefile
+
+    writer = shapefile.Writer(str(path), shapeType=shapefile.POLYLINE)
+    writer.field("name", "C")
+    writer.line([[[73.0, 31.0], [73.5, 31.4], [74.0, 31.2]]])
+    writer.record("Ravi")
+    writer.close()
+    path.with_suffix(".prj").write_text(
+        'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
+        'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]')
+    return path
+
+
+def test_shapefiles_overlay_as_numbered_layers_each_with_its_own_toggle(page, tmp_path):
+    """A country's boundaries, then its rivers: both stay, the rivers drawn on top."""
+    boundaries = write_polygons(tmp_path / "country.shp")
+    rivers = _write_river(tmp_path / "rivers.shp")
+    page.load(str(boundaries))
+    page.load(str(rivers))
+    assert [layer.name for layer in page.layers] == ["country", "rivers"]          # layer 1, layer 2
+    assert page.canvas.layer_count() == 2
+    assert [t.text() for t in page.layer_toggles] == ["Layer 1 · country", "Layer 2 · rivers"]
+    assert page._layer.name == "rivers" and page.table.rowCount() == 1             # the newest is active
+    assert page.canvas.layer_colours(0) != page.canvas.layer_colours(1)            # told apart by colour
+
+    page.layer_toggles[0].setChecked(False)                                         # hide layer 1
+    assert not page.canvas.layer_visible(0) and page.canvas.layer_visible(1)
+    page.layer_toggles[0].setChecked(True)
+    assert page.canvas.layer_visible(0)
+
+    page.active_box.setCurrentIndex(0)                                              # work on layer 1
+    assert page._layer.name == "country" and page.table.rowCount() == len(page.layers[0].features)
+
+    page.clear_layers()
+    assert page.layers == [] and page.canvas.layer_count() == 0 and page.layer_toggles == []
+    assert not page.fit_button.isEnabled()
+
+
+def test_a_bad_file_among_several_keeps_the_good_layers(page, tmp_path):
+    bad = tmp_path / "broken.shp"
+    bad.write_bytes(b"not a shapefile")
+    page.load(str(write_polygons(tmp_path / "country.shp")))
+    page.load(str(bad))
+    page.load(str(_write_river(tmp_path / "rivers.shp")))
+    assert [layer.name for layer in page.layers] == ["country", "rivers"]
+    assert len(page.layer_toggles) == 2 and page.fit_button.isEnabled()

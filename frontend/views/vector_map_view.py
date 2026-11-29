@@ -16,6 +16,7 @@ from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtCore import QUrl
 from PyQt6.QtWidgets import (
     QColorDialog,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -36,11 +37,14 @@ from backend.business.facade import IBusinessFacade
 from backend.dto.vector_dto import POINT, POLYGON, VectorLayerDTO
 from frontend import theme, theming
 from frontend.widgets.form_parts import StatusBanner
+from frontend.widgets.toggle_switch import ToggleSwitch
 from frontend.widgets.vector_canvas import VectorCanvas
 from frontend.workers.task_worker import run_task
 from frontend.error_log import error_text
 
 PANEL_WIDTH = 300
+# Each new layer's colour, so overlaid layers (boundaries, rivers, roads, ...) tell apart
+LAYER_COLOURS = ("#1F6FB2", "#D7301F", "#2E7D32", "#8E44AD", "#E67E22", "#00838F", "#6D4C41", "#C2185B")
 
 def _stylesheet():
     return f"""
@@ -79,7 +83,8 @@ class VectorMapView(QWidget):
         self.setObjectName("VectorPage")
         theming.styled(self, _stylesheet)
         self._facade = facade
-        self._layer: VectorLayerDTO | None = None
+        self.layers: list[VectorLayerDTO] = []       # layer 1 first: drawn at the bottom
+        self._queue: list[str] = []                  # shapefiles still to read, in the order chosen
         self._fill = QColor(theme.OCEAN)
         self._outline = QColor(theme.OCEAN)
 
@@ -90,6 +95,8 @@ class VectorMapView(QWidget):
 
         # ---- toolbar
         self.open_button = QPushButton("Open shapefile…", objectName="PrimaryButton")
+        self.open_button.setToolTip("Choose one or more shapefiles: each is added on top of the layers "
+                                    "already open (layer 1, layer 2, …)")
         self.fit_button = QPushButton("Fit to window", objectName="SecondaryButton")
         self.zoom_button = QPushButton("Zoom to selected", objectName="SecondaryButton")
         self.folder_button = QPushButton("Open folder", objectName="SecondaryButton")
@@ -158,6 +165,8 @@ class VectorMapView(QWidget):
         self.fill_swatch.clicked.connect(lambda: self._pick_colour("fill"))
         self.outline_swatch.clicked.connect(lambda: self._pick_colour("outline"))
         self.point_size.valueChanged.connect(self.canvas.set_point_size)
+        self.active_box.currentIndexChanged.connect(self._on_active_layer)
+        self.clear_button.clicked.connect(self.clear_layers)
         self._set_ready(False)
         self._refresh_swatches()
 
@@ -198,6 +207,22 @@ class VectorMapView(QWidget):
         symbology.addWidget(self._point_row[1], 2, 1)
         symbology.setColumnStretch(1, 1)
 
+        # ---- the overlaid layers: one toggle each (layer 1 at the bottom), and which one is active
+        self.layer_toggles: list[ToggleSwitch] = []
+        self.layers_box = QVBoxLayout()
+        self.layers_box.setSpacing(4)
+        self.layers_hint = QLabel("Open shapefiles to overlay them: the first is layer 1 (at the bottom), the "
+                                  "next ones are drawn on top.", objectName="Muted")
+        self.layers_hint.setWordWrap(True)
+        self.layers_box.addWidget(self.layers_hint)
+        self.active_box = QComboBox()
+        self.active_box.setToolTip("The layer the table, identify, colours and zoom work on")
+        self.clear_button = QPushButton("Remove all layers", objectName="SecondaryButton")
+        self.clear_button.setEnabled(False)
+        active_row = QHBoxLayout()
+        active_row.addWidget(QLabel("Active", objectName="Muted"))
+        active_row.addWidget(self.active_box, 1)
+
         self.identify_label = QLabel("Point at a feature, or click it, to see its attributes.", objectName="Muted")
         self.identify_label.setWordWrap(True)
         self.identify_grid = QGridLayout()
@@ -208,6 +233,11 @@ class VectorMapView(QWidget):
         column = QVBoxLayout(content)
         column.setContentsMargins(18, 16, 18, 16)
         column.setSpacing(10)
+        column.addWidget(_section("Layers"))
+        column.addLayout(self.layers_box)
+        column.addLayout(active_row)
+        column.addWidget(self.clear_button)
+        column.addSpacing(6)
         column.addWidget(_section("Layer"))
         column.addLayout(details)
         column.addSpacing(6)
@@ -230,43 +260,120 @@ class VectorMapView(QWidget):
         panel_layout.addWidget(scroll)
 
     # ------------------------------------------------------------- opening
+    @property
+    def _layer(self) -> VectorLayerDTO | None:
+        """The active layer (the one the table, identify, colours and zoom work on)."""
+        index = self.canvas.active_layer()
+        return self.layers[index] if 0 <= index < len(self.layers) else None
+
     def open_shapefile(self) -> None:
         from PyQt6.QtWidgets import QFileDialog
 
-        start = str(Path(self._layer.path).parent) if self._layer else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Open shapefile", start, "Shapefiles (*.shp);;All files (*)")
-        if path:
+        start = str(Path(self.layers[-1].path).parent) if self.layers else ""
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open shapefiles (each becomes the next layer)", start,
+                                                "Shapefiles (*.shp);;All files (*)")
+        for path in paths:
             self.load(path)
 
     def load(self, path: str) -> None:
-        """Read the shapefile at ``path`` in the background and show it."""
-        self.subtitle.setText(Path(path).name)
-        self._set_ready(False)
-        self.banner.show_info("Reading the shapefile…")
+        """Read the shapefile at ``path`` in the background and overlay it as the next layer.
+        Several are read one after another, so the layers keep the order they were chosen in."""
+        self._queue.append(path)
+        if len(self._queue) == 1:
+            self._load_next()
+
+    def _load_next(self) -> None:
+        if not self._queue:
+            return
+        path = self._queue[0]
+        self.banner.show_info(f"Reading {Path(path).name}…")
         run_task(self, self._facade.load_shapefile, path, on_success=self._on_loaded, on_error=self._on_error)
 
     def _on_loaded(self, layer: VectorLayerDTO) -> None:
-        self._layer = layer
-        self.canvas.set_layer(layer)
+        self._queue.pop(0) if self._queue else None
+        colour = QColor(LAYER_COLOURS[len(self.layers) % len(LAYER_COLOURS)])
+        fill = QColor(colour)
+        fill.setAlpha(70 if layer.kind == POLYGON else 255)
+        self.layers.append(layer)
+        index = self.canvas.add_layer(layer, fill, colour)
+        self._add_layer_toggle(index, layer)
+        self.active_box.blockSignals(True)
+        self.active_box.addItem(f"Layer {index + 1} · {layer.name}")
+        self.active_box.setCurrentIndex(index)
+        self.active_box.blockSignals(False)
+        self._show_active()
+        self._set_ready(True)
+        count = layer.feature_count
+        self.banner.show_info(f"Layer {index + 1}: {count:,} {_KIND_LABEL.get(layer.kind, 'features').lower()} "
+                              f"from {layer.name}.")
+        self.layer_loaded.emit(layer)
+        self._load_next()
+
+    def _on_error(self, exc: Exception) -> None:
+        failed = self._queue.pop(0) if self._queue else ""
+        self._set_ready(bool(self.layers))
+        prefix = f"{Path(failed).name}: " if failed else ""
+        self.banner.show_error(prefix + error_text(exc, "The shapefile could not be opened."))
+        self._load_next()
+
+    # ------------------------------------------------------------- layers
+    def _add_layer_toggle(self, index: int, layer: VectorLayerDTO) -> None:
+        self.layers_hint.hide()
+        toggle = ToggleSwitch(f"Layer {index + 1} · {layer.name}")
+        toggle.setChecked(True)
+        toggle.setToolTip(f"Show or hide layer {index + 1} ({Path(layer.path).name})")
+        toggle.toggled.connect(lambda on, i=index: self.set_layer_visible(i, on))
+        self.layer_toggles.append(toggle)
+        self.layers_box.addWidget(toggle)
+        self.clear_button.setEnabled(True)
+
+    def set_layer_visible(self, index: int, on: bool) -> None:
+        self.canvas.set_layer_visible(index, on)
+        if 0 <= index < len(self.layer_toggles) and self.layer_toggles[index].isChecked() != on:
+            self.layer_toggles[index].setChecked(on)
+
+    def _on_active_layer(self, index: int) -> None:
+        self.canvas.set_active_layer(index)
+        self._show_active()
+
+    def _show_active(self) -> None:
+        """Details, table, identify and colours of the active layer."""
+        layer = self._layer
+        if layer is None:
+            return
+        self._fill, self._outline = self.canvas.layer_colours(self.canvas.active_layer())
+        self._refresh_swatches()
         self._fill_details(layer)
         self._fill_table(layer)
         self._clear_identify()
         self._point_row[0].setVisible(layer.kind in (POINT, "multipoint"))
         self._point_row[1].setVisible(layer.kind in (POINT, "multipoint"))
-        self._set_ready(True)
         count = layer.feature_count
-        self.banner.show_info(f"{count:,} {_KIND_LABEL.get(layer.kind, 'features').lower()} loaded.")
-        self.subtitle.setText(f"{layer.name}  ·  {_KIND_LABEL.get(layer.kind, layer.kind)}  ·  {count:,} features")
-        self.layer_loaded.emit(layer)
+        self.subtitle.setText(f"{len(self.layers)} layer{'s' if len(self.layers) != 1 else ''}  ·  active: "
+                              f"{layer.name}  ·  {_KIND_LABEL.get(layer.kind, layer.kind)}  ·  {count:,} features")
 
-    def _on_error(self, exc: Exception) -> None:
-        self._layer = None
-        self.canvas.set_layer(None)
+    def clear_layers(self) -> None:
+        self.layers = []
+        self._queue = []
+        self.canvas.clear_layers()
+        for toggle in self.layer_toggles:
+            self.layers_box.removeWidget(toggle)
+            toggle.deleteLater()
+        self.layer_toggles = []
+        self.layers_hint.show()
+        self.active_box.blockSignals(True)
+        self.active_box.clear()
+        self.active_box.blockSignals(False)
+        self.clear_button.setEnabled(False)
         self.table.clear()
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
+        self._clear_identify()
+        for label in self.detail_labels.values():
+            label.setText("–")
+        self.subtitle.setText("Open a shapefile (.shp) to see its features on the map.")
         self._set_ready(False)
-        self.banner.show_error(error_text(exc, "The shapefile could not be opened."))
+        self.banner.clear()
 
     # ------------------------------------------------------------- details & table
     def _fill_details(self, layer: VectorLayerDTO) -> None:

@@ -39,6 +39,12 @@
   map.getPane('areafill').style.pointerEvents = 'none';
   var fillRenderer = L.canvas({ pane: 'areafill', padding: 0.3 });
   map.createPane('surface');  map.getPane('surface').style.zIndex = 410;
+  // Extra vector layers (layer 2, 3, ...: rivers, roads, places) over the surface, under the
+  // boundaries and points. Their canvas takes no clicks: Ctrl+click must reach the areas.
+  map.createPane('overlays');  map.getPane('overlays').style.zIndex = 415;
+  map.getPane('overlays').style.pointerEvents = 'none';
+  var overlayRenderer = L.canvas({ pane: 'overlays', padding: 0.3 });
+  var overlays = {};            // index -> { layer, visible }
   map.createPane('vectors');  map.getPane('vectors').style.zIndex = 420;
   map.getPane('surface').style.pointerEvents = 'none';
   var vectorRenderer = L.canvas({ pane: 'vectors', padding: 0.3 });
@@ -254,6 +260,35 @@
       if (name === 'boundaries') pointsOnTop();   // re-added boundaries would cover the points
     }
     if (!on && map.hasLayer(layer)) map.removeLayer(layer);
+  }
+
+  function setOverlay(index, text, colour) {
+    if (overlays[index]) map.removeLayer(overlays[index].layer);
+    var data = JSON.parse(text);
+    var layer = L.geoJSON(data, {
+      pane: 'overlays', renderer: overlayRenderer, interactive: false,
+      style: function () { return { color: colour, weight: 1.6, fillColor: colour, fillOpacity: 0.15 }; },
+      pointToLayer: function (feature, latlng) {
+        return L.circleMarker(latlng, { pane: 'overlays', renderer: overlayRenderer, interactive: false,
+                                        radius: 3, weight: 1, color: '#FFFFFF', fillColor: colour, fillOpacity: 1 });
+      }
+    });
+    var visible = overlays[index] ? overlays[index].visible : true;
+    overlays[index] = { layer: layer, visible: visible };
+    if (visible) layer.addTo(map);
+  }
+
+  function setOverlayVisible(index, on) {
+    var entry = overlays[index];
+    if (!entry) return;
+    entry.visible = on;
+    if (on && !map.hasLayer(entry.layer)) entry.layer.addTo(map);
+    if (!on && map.hasLayer(entry.layer)) map.removeLayer(entry.layer);
+  }
+
+  function clearOverlays() {
+    Object.keys(overlays).forEach(function (index) { map.removeLayer(overlays[index].layer); });
+    overlays = {};
   }
 
   function fitTo(west, south, east, north) {

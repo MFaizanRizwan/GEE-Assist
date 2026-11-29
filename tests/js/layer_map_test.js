@@ -110,6 +110,21 @@ eval(html.match(/<script>\r?\n([\s\S]*?)<\/script>\s*<\/body>/)[1] + `
   setBoundaryStyle(false, '#AA3300', 0.6);
   result.outlinesBack = westFill.style.fillOpacity === 0 && west.style.weight === 1.2;
 
+  // an added vector layer (rivers): shown, hidden by its toggle, and never in the way of Ctrl+click
+  setOverlay(0, JSON.stringify({ type: 'FeatureCollection', features: [
+    { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: [[[0, 0.5], [2, 0.5]]] } }] }),
+    '#1565C0');
+  result.overlayShown = fakeMap.hasLayer(overlays[0].layer)
+    && fakeMap.panes.overlays.style.pointerEvents === 'none'
+    && fakeMap.panes.overlays.style.zIndex > fakeMap.panes.surface.style.zIndex
+    && fakeMap.panes.overlays.style.zIndex < fakeMap.panes.vectors.style.zIndex;
+  setOverlayVisible(0, false); result.overlayHidden = !fakeMap.hasLayer(overlays[0].layer);
+  setOverlayVisible(0, true);
+  var togglesBefore = toggled().length;
+  east._on.click(ctrl(1.5, 0.5));                        // Ctrl+click on the river, over East
+  result.clickThroughOverlay = toggled().length === togglesBefore + 1;
+  clearOverlays(); result.overlaysCleared = Object.keys(overlays).length === 0;
+
   setVisible('boundaries', false); result.hidden = !fakeMap.hasLayer(boundaries);
   setVisible('boundaries', true);
   result.pointsStillOnTop = drawOrder[drawOrder.length - 1].kind === 'point';
@@ -125,7 +140,8 @@ eval(html.match(/<script>\r?\n([\s\S]*?)<\/script>\s*<\/body>/)[1] + `
         && result.westWeight === 1.2 && result.westHidden && result.hiddenIgnored && result.westBack && result.hidden
         && result.pointsStillOnTop && result.moves === 1 && result.lefts === 1 && result.filled && result.outlinesBack
         && result.fillUnderSurface && result.selectedShowsSurface && result.fillBackWithoutSurface
-        && result.fillHidesWithBoundaries;
+        && result.fillHidesWithBoundaries
+        && result.overlayShown && result.overlayHidden && result.clickThroughOverlay && result.overlaysCleared;
       console.log(JSON.stringify(result));
       console.log(ok ? 'MAP LOGIC OK' : 'MAP LOGIC FAILED');
       process.exit(ok ? 0 : 1);

@@ -93,15 +93,20 @@ def _self_check(argv: list[str]) -> bool:
 
     from backend.config.paths import BUNDLE_ROOT
 
-    failures, checked, modules = [], 0, []
+    failures, checked, modules, failed = [], 0, [], 0
 
     def attempt(label, action):
-        nonlocal checked
+        nonlocal checked, failed
         checked += 1
         try:
             action()
         except BaseException:   # noqa: BLE001 - every failure is reported, none stops the check
-            failures.append(f"{label}: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+            # the whole error, indented under its label: a library's message can span many lines
+            # (CuPy's starts with a row of "=" and gives the cause only further down)
+            lines = traceback.format_exc().strip().splitlines()
+            failed += 1
+            failures.append(f"{label}: {lines[-1]}")
+            failures.extend("    | " + line for line in lines[-40:])
 
     for name in PACKAGES:
         attempt(f"package {name}", lambda name=name: importlib.import_module(name))
@@ -121,7 +126,7 @@ def _self_check(argv: list[str]) -> bool:
     index = argv.index("--self-check")
     # the module list lets a build be compared with the source: a module left out of a build is
     # not listed at all, so it could not fail above
-    report = "\n".join([f"checked {checked}", f"failed {len(failures)}", *failures,
+    report = "\n".join([f"checked {checked}", f"failed {failed}", *failures,
                         *(f"has {name}" for name in sorted(modules))]) + "\n"
     if index + 1 < len(argv):
         with open(argv[index + 1], "w", encoding="utf-8") as out:
@@ -152,8 +157,18 @@ def _give_streams_somewhere_to_go() -> None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
 
 
+def _point_cupy_at_the_bundled_cuda() -> None:
+    """In the installed app, before anything can import CuPy: CUDA_PATH -> the app's own CUDA
+    folder (a packaged app has no site-packages for CuPy to search)."""
+    if getattr(sys, "frozen", False):
+        from backend.business.analysis.compute_device import use_bundled_cuda
+
+        use_bundled_cuda()
+
+
 if __name__ == "__main__":
     _give_streams_somewhere_to_go()
+    _point_cupy_at_the_bundled_cuda()
     if _write_version(sys.argv) or _self_check(sys.argv):
         sys.exit(0)
     _running = _hold_running_mutex()   # kept for the life of the app

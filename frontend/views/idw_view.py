@@ -64,6 +64,7 @@ from frontend.widgets.layer_map_widget import (
     area_label,
     boundaries_geojson,
     label_field_of,
+    overlay_geojson,
     polygons_of,
 )
 from frontend.widgets.map_area import MapArea
@@ -75,6 +76,8 @@ from frontend.workers.task_worker import run_task
 from frontend.error_log import error_text
 
 PANEL_WIDTH = 340
+# Each added vector layer's colour (rivers, roads, places… told apart)
+OVERLAY_COLOURS = ("#1565C0", "#D7301F", "#6A1B9A", "#EF6C00", "#00838F", "#5D4037", "#C2185B", "#2E7D32")
 HOVER_DELAY_MS = 40
 WORLD, PICTURE = 0, 1
 
@@ -128,6 +131,12 @@ class IdwView(QWidget):
         self._pointer: tuple[float, float] | None = None
         self._boundary: VectorLayerDTO | None = None
         self.selected: set[int] = set()       # boundary features chosen (Ctrl+click or the list)
+        # Extra vector layers over the map (rivers, roads, places…), in the order they were added:
+        # the boundaries are layer 1, these layer 2, 3, … Each has its own toggle.
+        self.overlays: list[VectorLayerDTO] = []
+        self.overlay_colours: list[str] = []
+        self.overlay_toggles: list[ToggleSwitch] = []
+        self._overlay_queue: list[str] = []
         self._rgba: np.ndarray | None = None  # the surface as coloured now
         self._legend: tuple = ()              # ("scale", colours, low, high) or ("classes", rows)
 
@@ -141,6 +150,9 @@ class IdwView(QWidget):
         self.boundary_button = QPushButton("Open boundaries…", objectName="SecondaryButton")
         self.boundary_button.setToolTip("A polygon shapefile (cities, districts, fields…) shown over the map; "
                                         "Ctrl+click an area to interpolate within it")
+        self.overlay_button = QPushButton("Add vector layer…", objectName="SecondaryButton")
+        self.overlay_button.setToolTip("Overlay more shapefiles (rivers, roads, places…) on the map, each as the "
+                                       "next layer with its own toggle; they go into the PDF too")
         self.run_button = QPushButton("Run IDW", objectName="PrimaryButton")
         self.save_button = QPushButton("Save surface…", objectName="SecondaryButton")
         self.pdf_button = QPushButton("Export PDF…", objectName="SecondaryButton")
@@ -148,8 +160,8 @@ class IdwView(QWidget):
         self.fit_button = QPushButton("Fit to window", objectName="SecondaryButton")
         self.folder_button = QPushButton("Open folder", objectName="SecondaryButton")
         toolbar = FlowLayout(spacing=8)
-        for button in (self.open_button, self.boundary_button, self.run_button, self.save_button, self.pdf_button,
-                       self.fit_button, self.folder_button):
+        for button in (self.open_button, self.boundary_button, self.overlay_button, self.run_button,
+                       self.save_button, self.pdf_button, self.fit_button, self.folder_button):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             toolbar.addWidget(button)
 
@@ -235,6 +247,7 @@ class IdwView(QWidget):
 
         self.open_button.clicked.connect(self.open_points)
         self.boundary_button.clicked.connect(self.open_boundaries)
+        self.overlay_button.clicked.connect(self.add_vector_layers)
         self.run_button.clicked.connect(self.run)
         self.save_button.clicked.connect(self.save_surface)
         self.pdf_button.clicked.connect(self.export_pdf)
@@ -349,6 +362,15 @@ class IdwView(QWidget):
             toggle.toggled.connect(lambda on, k=key: self.world.set_layer_visible(k, on))
             self.layer_toggles[key] = toggle
             layers.addWidget(toggle)
+        # the extra vector layers (layer 2, 3, …): one toggle each, added as they are opened
+        self.overlay_box = QVBoxLayout()
+        self.overlay_box.setSpacing(4)
+        layers.addLayout(self.overlay_box)
+        self.clear_overlays_button = QPushButton("Remove added layers", objectName="SecondaryButton")
+        self.clear_overlays_button.setToolTip("Remove the layers added with “Add vector layer…” (not the boundaries)")
+        self.clear_overlays_button.clicked.connect(self.clear_overlays)
+        self.clear_overlays_button.hide()
+        layers.addWidget(self.clear_overlays_button)
         # Keep only the selected area: hide the other areas' outlines and the points outside it
         # (shown only; IDW still uses every point, so values near the edge stay right).
         self.focus_toggles: dict[str, ToggleSwitch] = {}
@@ -717,6 +739,69 @@ class IdwView(QWidget):
         if path:
             self.load_boundaries(path)
 
+    # ================================================================ extra vector layers
+    def add_vector_layers(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add vector layers (each becomes the next layer)", "",
+                                                "Shapefiles (*.shp);;All files (*)")
+        for path in paths:
+            self.load_overlay(path)
+
+    def load_overlay(self, path: str) -> None:
+        """Read a shapefile and overlay it as the next layer. Several are read one after another,
+        so the layers keep the order they were chosen in."""
+        self._overlay_queue.append(path)
+        if len(self._overlay_queue) == 1:
+            self._load_next_overlay()
+
+    def _load_next_overlay(self) -> None:
+        if self._overlay_queue:
+            path = self._overlay_queue[0]
+            self.banner.show_info(f"Reading {Path(path).name}…")
+            run_task(self, self._facade.load_shapefile, path, on_success=self._on_overlay,
+                     on_error=self._on_overlay_failed)
+
+    def _on_overlay(self, layer: VectorLayerDTO) -> None:
+        if self._overlay_queue:
+            self._overlay_queue.pop(0)
+        index = len(self.overlays)
+        colour = OVERLAY_COLOURS[index % len(OVERLAY_COLOURS)]
+        self.overlays.append(layer)
+        self.overlay_colours.append(colour)
+        self.world.set_overlay(index, overlay_geojson(layer), colour)
+        number = index + (2 if self._boundary is not None else 1)
+        toggle = ToggleSwitch(f"Layer {number} · {layer.name}")
+        toggle.setChecked(True)
+        toggle.setToolTip(f"Show or hide layer {number} ({Path(layer.path).name})")
+        toggle.setStyleSheet(f"ToggleSwitch {{ border-left: 4px solid {colour}; padding-left: 4px; }}")
+        toggle.toggled.connect(lambda on, i=index: self.world.set_overlay_visible(i, on))
+        self.overlay_toggles.append(toggle)
+        self.overlay_box.addWidget(toggle)
+        self.clear_overlays_button.show()
+        if self.result is None and self._layer is None and self._boundary is None and index == 0:
+            self.world.fit(layer.bounds)
+        self.banner.show_info(f"Layer {number}: {layer.feature_count:,} features from {layer.name}.")
+        self._load_next_overlay()
+
+    def _on_overlay_failed(self, exc: Exception) -> None:
+        failed = self._overlay_queue.pop(0) if self._overlay_queue else ""
+        self.banner.show_error((f"{Path(failed).name}: " if failed else "")
+                               + error_text(exc, "The shapefile could not be opened."))
+        self._load_next_overlay()
+
+    def visible_overlays(self) -> list[tuple[VectorLayerDTO, str]]:
+        """The extra layers shown now, bottom first, with their colours (for the PDF)."""
+        return [(layer, colour) for layer, colour, toggle in zip(self.overlays, self.overlay_colours,
+                                                                 self.overlay_toggles) if toggle.isChecked()]
+
+    def clear_overlays(self) -> None:
+        self.overlays, self.overlay_colours, self._overlay_queue = [], [], []
+        for toggle in self.overlay_toggles:
+            self.overlay_box.removeWidget(toggle)
+            toggle.deleteLater()
+        self.overlay_toggles = []
+        self.clear_overlays_button.hide()
+        self.world.clear_overlays()
+
     def load_boundaries(self, path: str) -> None:
         self.banner.show_info("Reading the boundaries…")
         run_task(self, self._facade.load_shapefile, path, on_success=self._on_boundaries, on_error=self._on_error)
@@ -726,6 +811,9 @@ class IdwView(QWidget):
             self.banner.show_error(f"Boundaries must be areas (polygons); this shapefile holds {layer.kind}s.")
             return
         self._boundary = layer
+        self.layer_toggles["boundaries"].setText(f"Layer 1 · {layer.name} (areas)")
+        self.layer_toggles["boundaries"].setToolTip(f"Show or hide layer 1 ({Path(layer.path).name}): the areas "
+                                                    "to Ctrl+click for IDW")
         self.selected = set()
         self.name_box.blockSignals(True)
         self.name_box.clear()
@@ -988,6 +1076,9 @@ class IdwView(QWidget):
             geographic=True, legend_title=f"{result.field}", legend=self._legend, boundary_rings=rings + selected,
             selected_rings=selected, points=points, note=note, load_boundary=load_boundary,
             context_rings=context, context_extent=self._boundary.bounds if self._boundary is not None else None,
+            # the extra vector layers shown on the map (rivers, roads…), bottom first
+            overlays=[(layer.kind, [list(part) for feature in layer.features for part in feature.parts
+                                    if len(part)], colour) for layer, colour in self.visible_overlays()],
             # the one-colour fill, when the map draws the areas that way
             fill_colour=self.fill_colour if self.boundary_style_box.currentData() == "filled" else "",
             fill_opacity=self.fill_opacity.value() / 100)

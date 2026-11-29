@@ -20,6 +20,7 @@ from pathlib import Path
 from PyQt6.QtCore import QFile, QIODevice, QObject, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from backend.dto.vector_dto import POLYGON, POLYLINE
 from frontend.widgets.aoi_map_widget import WEB_ENGINE_AVAILABLE
 
 if WEB_ENGINE_AVAILABLE:
@@ -144,6 +145,20 @@ class LayerMapWidget(QWidget):
         self._run(f"setBoundaryStyle({'true' if filled else 'false'}, {json.dumps(colour)}, {opacity})",
                   remember="boundary_style")
 
+    # ---- extra vector layers (layer 2, 3, ...), drawn over the surface
+    def set_overlay(self, index: int, geojson: str, colour: str) -> None:
+        self._run(f"setOverlay({int(index)}, {json.dumps(geojson)}, {json.dumps(colour)})",
+                  remember=f"overlay:{int(index):03d}")
+
+    def set_overlay_visible(self, index: int, on: bool) -> None:
+        self._run(f"setOverlayVisible({int(index)}, {'true' if on else 'false'})",
+                  remember=f"overlay_visible:{int(index):03d}")
+
+    def clear_overlays(self) -> None:
+        for key in [k for k in self._state if k.startswith("overlay")]:
+            del self._state[key]
+        self._run("clearOverlays()", remember=None)
+
     def set_points(self, points) -> None:
         """[(lon, lat, label), ...]. The same points again are not re-sent: rebuilding thousands of
         markers on every selection change blocked the map for seconds."""
@@ -181,6 +196,8 @@ class LayerMapWidget(QWidget):
                  "points"] + \
             [f"visible:{name}" for name in LAYERS] + ["view"]
         scripts = [self._state[key] for key in order if key in self._state]
+        # the extra layers in their order, each then shown or hidden
+        scripts += [self._state[key] for key in sorted(self._state) if key.startswith("overlay")]
         scripts += [s for s in self._pending if s not in scripts]
         for script in scripts:
             self._view.page().runJavaScript(script)
@@ -203,6 +220,23 @@ class LayerMapWidget(QWidget):
         script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
         self._view.page().scripts().insert(script)
         source.close()
+
+
+def overlay_geojson(layer) -> str:
+    """Any shapefile layer (areas, lines or points) as GeoJSON for ``set_overlay``."""
+    features = []
+    for feature in layer.features:
+        parts = [[[float(x), float(y)] for x, y in part] for part in feature.parts if len(part)]
+        if not parts:
+            continue
+        if feature.kind == POLYGON:
+            geometry = {"type": "Polygon", "coordinates": parts}            # outer ring, then its holes
+        elif feature.kind == POLYLINE:
+            geometry = {"type": "MultiLineString", "coordinates": parts}
+        else:
+            geometry = {"type": "MultiPoint", "coordinates": [point for part in parts for point in part]}
+        features.append({"type": "Feature", "properties": {}, "geometry": geometry})
+    return json.dumps({"type": "FeatureCollection", "features": features})
 
 
 def boundaries_geojson(layer, label_field: str = "") -> str:

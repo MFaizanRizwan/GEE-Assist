@@ -195,3 +195,40 @@ def test_the_area_only_layout_has_a_single_scale_bar():
     dialog.layout_box.setCurrentIndex(dialog.layout_box.findData("area"))
     assert dialog.scale_bars() == [dialog.scale_item]
     dialog.deleteLater()
+
+
+def test_a_long_title_wraps_inside_the_page_and_its_box_can_be_made_narrower_and_taller():
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    spec = _spec(context=False)
+    spec.title = "Elevation (shaded relief) — Copernicus_DSM_COG_10_N36_00_E074_00_DEM"
+    spec.note = "Copernicus_DSM_COG_10_N36_00_E074_00_DEM · EPSG:4326 · " * 4
+    dialog = MapLayoutDialog(spec)
+    dialog.orientation_box.setCurrentText("Portrait")
+    page, title = dialog.page_rect(), dialog.title_item
+    box = title.sceneBoundingRect()
+    assert box.left() >= page.left() and box.right() <= page.right()          # never off the page
+    assert dialog.frame_item.frame.top() >= box.bottom() - 1                   # the map starts below it
+    note = dialog.note_item.sceneBoundingRect()
+    assert note.right() <= page.right() and note.top() >= dialog.frame_item.frame.bottom() - 1
+
+    lines_before = box.height()
+    dialog.resize(1200, 820)
+    dialog.show()
+    QTest.qWait(30)
+    view, viewport = dialog.view, dialog.view.viewport()
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=view.mapFromScene(title.mapToScene(QPointF(20, 10))))
+    assert title.isSelected()
+    start = view.mapFromScene(title.mapToScene(title.handle_rect().center()))
+    end = start - QPoint(int(view.mapFromScene(QPointF(250, 0)).x() - view.mapFromScene(QPointF(0, 0)).x()), 0)
+    QTest.mouseMove(viewport, start)
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    for step in range(1, 6):
+        QTest.mouseMove(viewport, start + (end - start) * step / 5)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+    narrowed = title.sceneBoundingRect()
+    assert narrowed.width() < box.width() - 150 and narrowed.height() > lines_before   # narrower, taller
+    dialog.title_edit.setText("pH")                                                  # edited: still wraps
+    assert title.textWidth() == pytest.approx(narrowed.width(), abs=2)
+    dialog.deleteLater()

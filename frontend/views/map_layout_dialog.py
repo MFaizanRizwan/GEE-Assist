@@ -91,6 +91,9 @@ class MapLayoutSpec:
     # the areas filled in one colour, under the surface (as on the IDW page's map); "" = outlines only
     fill_colour: str = ""
     fill_opacity: float = 0.55
+    # extra vector layers over the surface (rivers, roads, places…), bottom first:
+    # [(kind, [part, ...], colour)] with kind "polygon", "polyline", "point" or "multipoint"
+    overlays: list = field(default_factory=list)
 
 
 def ground_size(extent, geographic: bool) -> tuple[float, float]:
@@ -209,6 +212,7 @@ class MapFrameItem(QGraphicsItem):
         self.show_boundaries = True
         self.show_points = True
         self.show_fill = True
+        self.show_overlays = True
         self.box: QRectF | None = None    # the magnified area, drawn as a box (locator)
         self._layout()
 
@@ -224,6 +228,7 @@ class MapFrameItem(QGraphicsItem):
         self.metres_per_point = width_m / w if w else 0.0
         self._boundary_path = self._path(self.rings)
         self._selected_path = self._path(self.selected)
+        self._overlay_shapes = [self._overlay_shape(kind, parts, colour) for kind, parts, colour in self.spec.overlays]
         self._fill_path: QPainterPath | None = None     # worked out when first painted
 
     def fill_path(self) -> QPainterPath:
@@ -232,6 +237,40 @@ class MapFrameItem(QGraphicsItem):
             path = QPainterPath(self._boundary_path)
             self._fill_path = path.subtracted(self._selected_path) if not self._selected_path.isEmpty() else path
         return self._fill_path
+
+    def _overlay_shape(self, kind: str, parts, colour: str):
+        """An added layer in page coordinates: a path (areas, lines) or its points."""
+        if kind in ("point", "multipoint"):
+            return kind, [self.to_page(x, y) for part in parts for x, y in part], colour
+        path = QPainterPath()
+        for part in parts:
+            if len(part) < 2:
+                continue
+            if kind == "polygon":
+                path.addPolygon(QPolygonF([self.to_page(x, y) for x, y in part]))
+            else:   # a line: open, never closed
+                path.moveTo(self.to_page(*part[0]))
+                for x, y in part[1:]:
+                    path.lineTo(self.to_page(x, y))
+        return kind, path, colour
+
+    def _paint_overlays(self, painter: QPainter) -> None:
+        for kind, shape, colour in self._overlay_shapes:
+            pen_colour = QColor(colour)
+            if kind in ("point", "multipoint"):
+                painter.setPen(QPen(QColor("#FFFFFF"), 0.4))
+                painter.setBrush(pen_colour)
+                for point in shape:
+                    painter.drawEllipse(point, 1.4, 1.4)
+                continue
+            painter.setPen(QPen(pen_colour, 0.5 if self.context else 0.8))
+            if kind == "polygon":
+                fill = QColor(colour)
+                fill.setAlphaF(0.15)
+                painter.setBrush(fill)
+            else:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(shape)
 
     def to_page(self, x: float, y: float) -> QPointF:
         west, south, east, north = self.extent
@@ -283,6 +322,10 @@ class MapFrameItem(QGraphicsItem):
             painter.setBrush(QColor("#EEF1EF"))
             painter.drawPath(self._boundary_path)
         painter.drawImage(self.rect_of(self.spec.extent), self.spec.image)
+        if self.show_overlays and self._overlay_shapes:   # over the surface, under the boundaries
+            painter.save()
+            self._paint_overlays(painter)
+            painter.restore()
         if self.show_boundaries and not self._boundary_path.isEmpty():
             painter.setPen(QPen(QColor("#8A9590" if self.context else "#1F2A44"), 0.4 if self.context else 0.6))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -632,14 +675,74 @@ def _fmt(value: float) -> str:
 
 
 class _Title(QGraphicsTextItem, _Movable):
-    def __init__(self, text: str):
+    """The title: a text box that wraps (centred) within its width, so a long title never runs
+    off the page. Selected, its right-edge handle drags it narrower or wider; it grows taller
+    as the text wraps onto more lines."""
+
+    MIN_WIDTH = 60.0
+
+    def __init__(self, text: str, width: float = 0.0, max_width: float = 0.0):
         super().__init__(text)
         font = QFont(theme.SERIF)
         font.setPointSizeF(16)
         font.setBold(True)
         self.setFont(font)
         self.setDefaultTextColor(INK)
+        option = self.document().defaultTextOption()
+        option.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        option.setWrapMode(option.WrapMode.WrapAtWordBoundaryOrAnywhere)   # long file names break too
+        self.document().setDefaultTextOption(option)
+        self.max_width = max_width or width or 500.0
+        self._resizing = False
+        if width:
+            self.setTextWidth(width)
         self.make_movable()
+        self.setAcceptHoverEvents(True)
+
+    def set_box_width(self, width: float) -> None:
+        self.setTextWidth(max(self.MIN_WIDTH, min(self.max_width, width)))
+
+    def handle_rect(self) -> QRectF:
+        # just inside the right edge: half outside it, the outer half's clicks went to the page
+        rect = self.boundingRect()
+        return QRectF(rect.right() - HANDLE - 1, rect.center().y() - HANDLE, HANDLE, 2 * HANDLE)
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        super().paint(painter, option, widget)
+        if self.isSelected():
+            painter.save()
+            painter.setPen(QPen(QColor("#FFFFFF"), 0.8))
+            painter.setBrush(QColor("#0077B6"))
+            painter.drawRect(self.handle_rect())
+            painter.restore()
+
+    def _on_handle(self, pos: QPointF) -> bool:
+        return self.isSelected() and self.handle_rect().adjusted(-3, -3, 3, 3).contains(pos)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if self._on_handle(event.pos()):
+            self._resizing = True
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._resizing:
+            self.set_box_width(event.pos().x())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._resizing:
+            self._resizing = False
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def hoverMoveEvent(self, event) -> None:  # noqa: N802
+        self.setCursor(Qt.CursorShape.SizeHorCursor if self._on_handle(event.pos()) else Qt.CursorShape.OpenHandCursor)
+        super().hoverMoveEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt API) - double-click to edit in place
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
@@ -683,13 +786,15 @@ class MapLayoutDialog(QDialog):
         self.toggles: dict[str, QCheckBox] = {}
         for key, label in (("title", "Title"), ("north", "North arrow"), ("scale", "Scale bars"),
                            ("legend", "Legend"), ("boundaries", "Boundary layer"), ("points", "Sample points"),
-                           ("fill", "Area fill (one colour)"), ("note", "Note under the map")):
+                           ("fill", "Area fill (one colour)"), ("overlays", "Added vector layers"),
+                           ("note", "Note under the map")):
             box = QCheckBox(label)
             box.setChecked(True)
             box.toggled.connect(self._apply_toggles)
             self.toggles[key] = box
         self.toggles["points"].setVisible(bool(spec.points))
         self.toggles["fill"].setVisible(bool(spec.fill_colour))
+        self.toggles["overlays"].setVisible(bool(spec.overlays))
         self.toggles["fill"].setToolTip("The areas in one colour under the surface, as on the map")
 
         self.arrow_box = QComboBox()
@@ -785,8 +890,21 @@ class MapLayoutDialog(QDialog):
         self.scene.setSceneRect(page.adjusted(-20, -20, 20, 20))
         self.page_item = self.scene.addRect(page, QPen(QColor("#7A8580"), 0.5), QBrush(QColor("#FFFFFF")))
         self.page_item.setZValue(-10)
-        top = MARGIN + 34
-        bottom = page.height() - MARGIN - 18
+        # The title and the note wrap within the page; the map takes the room between them.
+        text_width = page.width() - 2 * MARGIN
+        self.title_item = _Title(self.title_edit.text(), width=text_width, max_width=text_width)
+        self.scene.addItem(self.title_item)
+        self.title_item.setPos(MARGIN, MARGIN - 4)
+        self.note_item = self.scene.addText(self.spec.note)
+        font = QFont(theme.SANS)
+        font.setPointSizeF(7)
+        self.note_item.setFont(font)
+        self.note_item.setDefaultTextColor(QColor("#55625D"))
+        self.note_item.setTextWidth(text_width)
+        note_height = self.note_item.boundingRect().height() if self.spec.note else 0.0
+        self.note_item.setPos(MARGIN, page.height() - MARGIN - max(16.0, note_height) + 2)
+        top = MARGIN - 4 + max(38.0, self.title_item.boundingRect().height() + 4)
+        bottom = page.height() - MARGIN - max(18.0, note_height + 2)
         area = QRectF(MARGIN, top, page.width() - 2 * MARGIN, bottom - top)
         if self.layout_box.currentData() == WITH_LOCATOR and self.layout_box.isEnabled():
             gap = 18.0
@@ -814,10 +932,6 @@ class MapLayoutDialog(QDialog):
             self.scene.addItem(self.frame_item)
         frame = self.frame_item.frame
 
-        self.title_item = _Title(self.title_edit.text())
-        self.scene.addItem(self.title_item)
-        self.title_item.setPos(page.width() / 2 - self.title_item.boundingRect().width() / 2, MARGIN - 4)
-
         self.north_item = NorthArrowItem(self.arrow_box.currentData() or "classic", self.arrow_size.value())
         self.scene.addItem(self.north_item)
         self.north_item.setPos(frame.right() - 34, frame.top() + 40)
@@ -842,12 +956,6 @@ class MapLayoutDialog(QDialog):
         self.scene.addItem(self.legend_item)
         self.legend_item.setPos(frame.left() + 12, frame.bottom() - self.legend_item.boundingRect().height() - 12)
 
-        self.note_item = self.scene.addText(self.spec.note)
-        font = QFont(theme.SANS)
-        font.setPointSizeF(7)
-        self.note_item.setFont(font)
-        self.note_item.setDefaultTextColor(QColor("#55625D"))
-        self.note_item.setPos(MARGIN, page.height() - MARGIN - 16)
         self._apply_toggles()
         self.view.fitInView(page.adjusted(-12, -12, 12, 12), Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -878,6 +986,7 @@ class MapLayoutDialog(QDialog):
                 frame.show_boundaries = shown["boundaries"]
                 frame.show_points = shown["points"]
                 frame.show_fill = shown["fill"]
+                frame.show_overlays = shown["overlays"]
                 frame.update()
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt API) - fit the page once the view has its size

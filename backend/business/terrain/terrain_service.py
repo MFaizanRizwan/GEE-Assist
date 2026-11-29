@@ -389,7 +389,7 @@ def _interp(a: float, b: float, level: float) -> float:
     return float(np.clip((level - a) / (b - a), 0.0, 1.0))
 
 
-def _interp_array(a: np.ndarray, b: np.ndarray, level: float) -> np.ndarray:
+def _interp_array(a: np.ndarray, b: np.ndarray, level: np.ndarray | float) -> np.ndarray:
     """``_interp`` for whole arrays, value for value."""
     with np.errstate(divide="ignore", invalid="ignore"):   # flat edges are replaced by 0.5
         t = np.clip((level - a) / (b - a), 0.0, 1.0)
