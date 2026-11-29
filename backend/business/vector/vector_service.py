@@ -4,6 +4,10 @@ A shapefile is a set of files sharing one name: ``.shp`` (geometry), ``.dbf`` (a
 ``.shx`` (index) and, usually, ``.prj`` (the coordinate system). The geometry is read with
 ``pyshp`` and reprojected to WGS84 (longitude / latitude) with rasterio's transformer, so the
 UI draws everything on one planar canvas regardless of the file's own projection.
+
+Only the ``.shp`` is required. The other files are found whatever the case of their
+extension (``rivers.shp`` with ``RIVERS.DBF``); without a ``.dbf`` the shapes are shown without
+attributes, and without a ``.shx`` they are read in order (the index only speeds up jumping).
 """
 
 from __future__ import annotations
@@ -70,32 +74,52 @@ class VectorService(IVectorService):
             raise VectorError("Choose a shapefile (its .shp file).")
         if not file.is_file():
             raise VectorError(f"The shapefile is not there: {file}")
-        if not file.with_suffix(".dbf").is_file():
-            raise VectorError("The shapefile's .dbf (attributes) is missing; the .shp needs its .dbf and .shx.")
+        dbf, shx = sibling(file, ".dbf"), sibling(file, ".shx")
+        notes = []
+        if dbf is None:
+            notes.append(f"{file.stem}.dbf is missing: the shapes are shown without their attributes.")
+        if shx is None:
+            notes.append(f"{file.stem}.shx is missing: the shapes were read in order without it.")
 
+        handles = []
         try:
-            reader = shapefile.Reader(str(file))
+            if dbf is not None and shx is not None and dbf == file.with_suffix(".dbf") \
+                    and shx == file.with_suffix(".shx"):
+                reader = shapefile.Reader(str(file))      # the usual set: pyshp finds every file itself
+            else:   # found by another case, or missing: hand pyshp the files there are
+                handles = [open(file, "rb")] + [open(p, "rb") if p is not None else None for p in (shx, dbf)]
+                reader = shapefile.Reader(shp=handles[0], shx=handles[1], dbf=handles[2])
         except shapefile.ShapefileException as exc:
+            _close(handles)
             raise VectorError(f"The shapefile could not be read: {exc}") from exc
         except (OSError, UnicodeDecodeError, ValueError) as exc:
+            _close(handles)
             raise VectorError(f"The shapefile could not be read: {exc}") from exc
 
         try:
             with reader:
-                return self._build(file, reader)
+                layer = self._build(file, reader, has_attributes=dbf is not None)
         except shapefile.ShapefileException as exc:
             raise VectorError(f"The shapefile could not be read: {exc}") from exc
+        finally:
+            _close(handles)
+        if notes:
+            from dataclasses import replace
+
+            layer = replace(layer, notes=tuple(notes))
+        return layer
 
     # ------------------------------------------------------------- building
-    def _build(self, file: Path, reader: "shapefile.Reader") -> VectorLayerDTO:
-        field_names = [f[0] for f in reader.fields[1:]]  # the first field is the deletion flag
-        fields = tuple(VectorFieldDTO(f[0], _FIELD_TYPE.get(str(f[1]).upper(), "text")) for f in reader.fields[1:])
+    def _build(self, file: Path, reader: "shapefile.Reader", has_attributes: bool = True) -> VectorLayerDTO:
+        fields_in = reader.fields[1:] if has_attributes else []   # the first field is the deletion flag
+        field_names = [f[0] for f in fields_in]
+        fields = tuple(VectorFieldDTO(f[0], _FIELD_TYPE.get(str(f[1]).upper(), "text")) for f in fields_in)
         src_crs, crs_label = _read_crs(file)
 
         raw: list[tuple[str, list[list[tuple[float, float]]], dict[str, Any]]] = []
         xs: list[float] = []
         ys: list[float] = []
-        for shape, record in _shape_records(reader):
+        for shape, record in (_shape_records(reader) if has_attributes else _shapes_only(reader)):
             kind = _KIND.get(shape.shapeType)
             if kind is None:  # NULL geometry, or an unsupported type
                 continue
@@ -172,6 +196,40 @@ def _shape_records(reader: "shapefile.Reader"):
     logger.warning("Skipped %d shape(s) that cannot be read (first: #%d)", skipped, index)
 
 
+def _shapes_only(reader: "shapefile.Reader"):
+    """Each (shape, no record) of a shapefile without a .dbf, in file order (no .shx needed)."""
+    try:
+        for shape in reader.iterShapes():
+            yield shape, ()
+    except shapefile.ShapefileException:
+        logger.warning("Stopped at a shape that cannot be read in %s", reader.shp)
+
+
+def sibling(file: Path, suffix: str) -> Path | None:
+    """The file next to ``file`` with this extension, whatever the case of either name
+    (``rivers.shp`` -> ``RIVERS.DBF``), or None."""
+    exact = file.with_suffix(suffix)
+    if exact.is_file():
+        return exact
+    wanted = (file.stem + suffix).lower()
+    try:
+        for candidate in file.parent.iterdir():
+            if candidate.name.lower() == wanted and candidate.is_file():
+                return candidate
+    except OSError:
+        return None
+    return None
+
+
+def _close(handles) -> None:
+    for handle in handles:
+        if handle is not None:
+            try:
+                handle.close()
+            except OSError:
+                pass
+
+
 def _split_parts(shape: Any, kind: str) -> list[list[tuple[float, float]]]:
     """The geometry's rings/paths as lists of (x, y), ignoring any Z/M values."""
     points = [(float(p[0]), float(p[1])) for p in shape.points if len(p) >= 2]
@@ -200,8 +258,8 @@ def _record_dict(record: Any, field_names: list[str]) -> dict[str, Any]:
 
 def _read_crs(file: Path) -> tuple[Optional[object], str]:
     """The source coordinate system from the ``.prj`` sidecar: (CRS or None, a label to show)."""
-    prj = file.with_suffix(".prj")
-    if not prj.is_file():
+    prj = sibling(file, ".prj")
+    if prj is None:
         return None, "unknown (assumed WGS84)"
     try:
         from rasterio.crs import CRS

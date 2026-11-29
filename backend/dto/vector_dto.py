@@ -55,3 +55,4 @@ class VectorLayerDTO:
     fields: tuple[VectorFieldDTO, ...]
     features: tuple[VectorFeatureDTO, ...]
     bounds: Bounds  # the layer's extent in WGS84
+    notes: tuple[str, ...] = ()  # what was missing or assumed, e.g. "no .dbf: shapes without attributes"

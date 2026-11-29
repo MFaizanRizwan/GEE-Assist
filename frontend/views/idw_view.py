@@ -779,7 +779,8 @@ class IdwView(QWidget):
         self.clear_overlays_button.show()
         if self.result is None and self._layer is None and self._boundary is None and index == 0:
             self.world.fit(layer.bounds)
-        self.banner.show_info(f"Layer {number}: {layer.feature_count:,} features from {layer.name}.")
+        self.banner.show_info(f"Layer {number}: {layer.feature_count:,} features from {layer.name}."
+                              + "".join(" " + note for note in layer.notes))
         self._load_next_overlay()
 
     def _on_overlay_failed(self, exc: Exception) -> None:
@@ -829,7 +830,8 @@ class IdwView(QWidget):
         self.show_view(self.views.currentIndex())
         self._update_selection_label()
         self.banner.show_info(f"{layer.feature_count:,} areas from {Path(layer.path).name}. Ctrl+click areas on "
-                              "the map (or tick them in the list) to interpolate within them.")
+                              "the map (or tick them in the list) to interpolate within them."
+                              + "".join(" " + note for note in layer.notes))
 
     def _area_name(self, index: int) -> str:
         return area_label(self._boundary, index, self.name_box.currentText())

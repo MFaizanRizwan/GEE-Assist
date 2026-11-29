@@ -116,3 +116,42 @@ def test_no_prj_is_assumed_wgs84(tmp_path):
     layer = VectorService().load_shapefile(str(write_polygons(tmp_path / "areas.shp", prj="")))
     assert "assumed WGS84" in layer.crs
     assert layer.bounds == pytest.approx((0.0, 0.0, 5.0, 5.0))
+
+
+# ------------------------------------------------------------------ the companion files
+def test_a_shapefile_without_its_dbf_still_shows_its_shapes(tmp_path):
+    """Only the .shp is required: without a .dbf the shapes come without attributes, and say so."""
+    path = write_polygons(tmp_path / "areas.shp")
+    full = VectorService().load_shapefile(str(path))
+    path.with_suffix(".dbf").unlink()
+    layer = VectorService().load_shapefile(str(path))
+    assert layer.feature_count == full.feature_count and layer.bounds == full.bounds
+    assert layer.fields == () and all(f.attributes == {} for f in layer.features)
+    assert any(".dbf is missing" in note for note in layer.notes)
+
+
+def test_a_shapefile_without_its_shx_is_read_in_order(tmp_path):
+    path = write_polygons(tmp_path / "areas.shp")
+    full = VectorService().load_shapefile(str(path))
+    path.with_suffix(".shx").unlink()
+    layer = VectorService().load_shapefile(str(path))
+    assert [f.parts for f in layer.features] == [f.parts for f in full.features]
+    assert [f.attributes for f in layer.features] == [f.attributes for f in full.features]
+    assert any(".shx is missing" in note for note in layer.notes)
+
+
+def test_companion_files_are_found_whatever_their_case(tmp_path):
+    path = write_polygons(tmp_path / "rivers.shp")
+    full = VectorService().load_shapefile(str(path))
+    for suffix in (".dbf", ".shx", ".prj"):
+        path.with_suffix(suffix).rename(tmp_path / ("RIVERS" + suffix.upper()))
+    layer = VectorService().load_shapefile(str(path))
+    assert [f.attributes for f in layer.features] == [f.attributes for f in full.features]
+    assert layer.crs == full.crs and layer.notes == ()
+
+
+def test_without_the_shp_itself_nothing_can_be_shown(tmp_path):
+    path = write_polygons(tmp_path / "areas.shp")
+    path.unlink()
+    with pytest.raises(VectorError, match="not there"):
+        VectorService().load_shapefile(str(path))

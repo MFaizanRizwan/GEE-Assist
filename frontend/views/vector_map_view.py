@@ -305,7 +305,7 @@ class VectorMapView(QWidget):
         self._set_ready(True)
         count = layer.feature_count
         self.banner.show_info(f"Layer {index + 1}: {count:,} {_KIND_LABEL.get(layer.kind, 'features').lower()} "
-                              f"from {layer.name}.")
+                              f"from {layer.name}." + "".join(" " + note for note in layer.notes))
         self.layer_loaded.emit(layer)
         self._load_next()
 
