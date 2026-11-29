@@ -568,3 +568,38 @@ def test_every_tab_of_the_symbology_panel_fits_the_column_beside_the_map():
             assert page.minimumSizeHint().width() <= panel.width(), (layer.kind, tab)
     panel.deleteLater()
 
+
+
+def test_the_analysed_image_can_be_exported_as_png_jpeg_or_geotiff(page, tmp_path, monkeypatch):
+    import dataclasses
+
+    import numpy as np
+    from PyQt6.QtGui import QImage
+
+    view, facade = page
+    assert not view.export_button.isEnabled()                       # nothing to export yet
+    rgba = np.zeros((4, 6, 4), dtype="uint8")
+    rgba[:, :3] = (30, 140, 60, 255)                                 # left half: green; right half: no-data
+    facade.get_map_layers.return_value = [dataclasses.replace(facade.get_map_layers.return_value[0], data=rgba)]
+    geotiff = tmp_path / "result.tif"
+    geotiff.write_bytes(b"II*\0 the analysis result")
+    facade.run_analysis.return_value = dataclasses.replace(facade.run_analysis.return_value,
+                                                           output_path=str(geotiff))
+    view.run()
+    _wait(lambda: view.layers)
+    assert view.export_button.isEnabled()
+    assert view.suggested_export_name() == "result_NDVI"
+
+    png = QImage(view.export_to(str(tmp_path / "out" / "ndvi.png")))
+    assert (png.width(), png.height()) == (6, 4)                     # full resolution
+    assert png.pixelColor(0, 0).green() == 140 and png.pixelColor(5, 0).alpha() == 0   # no-data transparent
+    jpeg = QImage(view.export_to(str(tmp_path / "ndvi"), ".jpg"))      # the extension comes from the format
+    assert jpeg.pixelColor(5, 0).lightness() > 240                     # no-data on white
+    tif = view.export_to(str(tmp_path / "copy.tif"))
+    assert open(tif, "rb").read() == geotiff.read_bytes()              # the georeferenced result itself
+
+    chosen = []
+    monkeypatch.setattr("frontend.views.analysis_view.QFileDialog.getSaveFileName",
+                        lambda *a: chosen.append(a) or (str(tmp_path / "picked.png"), a[3].split(";;")[0]))
+    view.export_button.click()
+    assert chosen and (tmp_path / "picked.png").exists() and "Exported picked.png" in view.banner.text()
