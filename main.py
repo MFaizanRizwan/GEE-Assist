@@ -26,10 +26,34 @@ def _hold_running_mutex():
 PACKAGES = ("PyQt6.QtWidgets", "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebChannel", "numpy", "rasterio", "ee",
             "google.genai", "google.auth.transport.requests", "httpx", "keyring", "pydantic", "dotenv",
             "shapefile", "markdown_pdf", "pymupdf", "spacy", "en_core_web_sm", "sklearn", "scipy", "xgboost",
-            "lightgbm", "torch", "joblib")
+            "lightgbm", "torch", "joblib", "cupy")
 # Files the app reads at run time, relative to the bundle.
 DATA_FILES = ("frontend/resources/aoi_map.html", "frontend/resources/layer_map.html", "docs/GKONSOL.md",
               "assets/app.ico")
+
+
+def _check_cuda() -> None:
+    """The GPU parts work without a GPU being present: CUDA's runtime and NVRTC load (from the
+    app's own cuda folder when installed) and NVRTC compiles a kernel with CuPy's headers for an
+    NVIDIA card (an RTX 20-series here). Only running it needs the card."""
+    import os
+
+    from backend.business.analysis.compute_device import BUNDLED_CUDA, use_bundled_cuda
+    from backend.config.paths import FROZEN
+
+    if FROZEN and not use_bundled_cuda():
+        raise FileNotFoundError(f"{BUNDLED_CUDA / 'bin'} is missing")
+    import cupy
+    from cupy.cuda import nvrtc, runtime
+
+    runtime.runtimeGetVersion()
+    include = os.path.join(os.path.dirname(cupy.__file__), "_core", "include")
+    source = ('#include <cupy/carray.cuh>\nextern "C" __global__ void k(const float* a, float* b, int n)'
+              '{int i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) b[i] = sqrtf(a[i]);}')
+    program = nvrtc.createProgram(source, "check.cu", [], [])
+    nvrtc.compileProgram(program, ["-arch=compute_75", "-std=c++17", "-I" + include])
+    if not nvrtc.getPTX(program):
+        raise RuntimeError("NVRTC produced no code")
 
 
 def _self_check(argv: list[str]) -> bool:
@@ -66,6 +90,7 @@ def _self_check(argv: list[str]) -> bool:
                 raise FileNotFoundError(relative)
         attempt(f"file {relative}", exists)
     attempt("spaCy model loads", lambda: importlib.import_module("spacy").load("en_core_web_sm"))
+    attempt("GPU: CUDA libraries load and compile a kernel", _check_cuda)
     index = argv.index("--self-check")
     # the module list lets a build be compared with the source: a module left out of a build is
     # not listed at all, so it could not fail above

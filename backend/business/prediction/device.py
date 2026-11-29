@@ -18,6 +18,7 @@ import logging
 from functools import lru_cache
 from typing import Callable
 
+from backend.config.paths import FROZEN
 from backend.dto.analysis_dto import GpuDTO
 from backend.dto.prediction_dto import PredictionDeviceDTO
 
@@ -83,8 +84,11 @@ def select_prediction_device(
     on_gpu = tuple(lib for lib, ok in ((XGBOOST, xgboost_cuda()), (PYTORCH, bool(torch_card))) if ok)
     torch_hint = ""
     if PYTORCH not in on_gpu and torch_installed():
-        torch_hint = (f" PyTorch is a CPU-only build, so its deep-learning models use the CPU; for the GPU, "
-                      f"run: {TORCH_CUDA_HINT}")
+        if FROZEN:   # the installed app ships PyTorch's CPU build (the CUDA one is several GB)
+            torch_hint = " PyTorch's deep-learning models use the CPU in this version."
+        else:
+            torch_hint = (f" PyTorch is a CPU-only build, so its deep-learning models use the CPU; for the GPU, "
+                          f"run: {TORCH_CUDA_HINT}")
     if not on_gpu:
         return PredictionDeviceDTO("CPU", (), gpus, f"{card} found, but no installed library can train on it."
                                                     + torch_hint)
