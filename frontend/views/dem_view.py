@@ -32,13 +32,13 @@ from PyQt6.QtWidgets import (
 from backend.business.facade import IBusinessFacade
 from backend.business.terrain import PRODUCTS
 from backend.dto.terrain_dto import TerrainInfoDTO, TerrainProductDTO
-from backend.exceptions import GeeAssistError
 from frontend import theme, theming
 from frontend.download_format import format_size
 from frontend.widgets.form_parts import StatusBanner
 from frontend.widgets.raster_canvas import RasterCanvas, rgba_to_image
 from frontend.widgets.raster_legend import RasterLegend, format_value
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 PANEL_WIDTH = 320
 HOVER_DELAY_MS = 40
@@ -321,7 +321,7 @@ class DemView(QWidget):
         self.banner.show_info(f"Saved to {path}")
 
     def _on_error(self, exc: Exception) -> None:
-        self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else "The DEM could not be processed.")
+        self.banner.show_error(error_text(exc, "The DEM could not be processed."))
 
     # ------------------------------------------------------------- details & pointer
     def _fill_details(self, info: TerrainInfoDTO) -> None:

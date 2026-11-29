@@ -35,6 +35,7 @@ from frontend import theme, theming
 from frontend.project_paths import downloads_folder
 from frontend.widgets.form_parts import StatusBanner
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 def _stylesheet():
     return f"""
@@ -358,7 +359,7 @@ class DataCatalogView(QWidget):
         self._downloading = False
         self.download_button.setEnabled(True)
         self.progress.hide()
-        self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else "The download could not be completed.")
+        self.banner.show_error(error_text(exc, "The download could not be completed."))
 
     def _open_result(self) -> None:
         if self._last_result is not None:

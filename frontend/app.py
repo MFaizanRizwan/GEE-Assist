@@ -88,6 +88,9 @@ class AppController(QObject):
 
 
 def run() -> int:
+    from frontend.error_log import install_error_log
+
+    install_error_log()   # warnings, errors and their causes go to a log file the user can send
     _use_own_taskbar_icon()
     _quiet_ffmpeg()
     install_message_filter()  # e.g. the video player's harmless shutdown warnings

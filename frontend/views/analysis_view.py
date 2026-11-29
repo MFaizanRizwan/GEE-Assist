@@ -418,6 +418,10 @@ class AnalysisView(QWidget):
         self.viewer_button = QPushButton("Open in viewer", objectName="SecondaryButton")
         self.map_button = QPushButton("Show on map", objectName="SecondaryButton")
         self.folder_button = QPushButton("Open folder", objectName="SecondaryButton")
+        self.export_button = QPushButton("Export image…", objectName="SecondaryButton")
+        self.export_button.setToolTip("Save the layer shown, as it looks (PNG or JPEG), or the georeferenced "
+                                      "result with every layer (GeoTIFF), wherever you choose")
+        self.export_button.setEnabled(False)
         self.explain_button = QPushButton("Explain with AI", objectName="SecondaryButton")
         self.explain_button.setToolTip("Save the result in the project and ask Gemini to explain it, from its "
                                        "GeoTIFF and the metadata before and after the analysis")
@@ -465,8 +469,8 @@ class AnalysisView(QWidget):
         side_layout.addWidget(self.save_state)
         # The buttons wrap onto a second line when the column is narrow, instead of being clipped.
         buttons = FlowLayout(spacing=6)
-        for button in (self.save_button, self.explain_button, self.viewer_button, self.map_button,
-                       self.folder_button):
+        for button in (self.save_button, self.export_button, self.explain_button, self.viewer_button,
+                       self.map_button, self.folder_button):
             buttons.addWidget(button)
         side_layout.addLayout(buttons)
 
@@ -512,6 +516,7 @@ class AnalysisView(QWidget):
         self.viewer_button.clicked.connect(self._open_in_viewer)
         self.map_button.clicked.connect(self.show_on_map)
         self.folder_button.clicked.connect(self.open_folder)
+        self.export_button.clicked.connect(self.export_image)
         self.explain_button.clicked.connect(self.explain)
         self._show_processes(None)
         self._set_result_buttons(False)
@@ -991,10 +996,70 @@ class AnalysisView(QWidget):
             self.metrics_table.setItem(row, 1, item)
 
     def _set_result_buttons(self, ready: bool) -> None:
-        for button in (self.viewer_button, self.map_button, self.save_button, self.explain_button):
+        for button in (self.viewer_button, self.map_button, self.save_button, self.explain_button,
+                       self.export_button):
             button.setEnabled(ready)
         self.layer_box.setEnabled(ready)
         self.folder_button.setEnabled(ready and self.result is not None and self.result.saved)
+
+    # ------------------------------------------------------------- exporting
+    EXPORT_FILTERS = {
+        "PNG image (*.png)": ".png",
+        "JPEG image (*.jpg *.jpeg)": ".jpg",
+        "GeoTIFF, georeferenced, every layer (*.tif)": ".tif",
+    }
+
+    def suggested_export_name(self) -> str:
+        layer = self._current_layer
+        stem = Path(self.result.output_path).stem if self.result is not None else "analysis"
+        name = f"{stem}_{layer.name}" if layer is not None else stem
+        return "".join(c if c.isalnum() or c in "-_." else "_" for c in name).strip("_") or "analysis"
+
+    def export_image(self) -> None:
+        """Ask where, then export the analysed image."""
+        if self.result is None or self._current_layer is None:
+            return
+        filters = list(self.EXPORT_FILTERS)
+        path, chosen = QFileDialog.getSaveFileName(self, "Export image", self.suggested_export_name() + ".png",
+                                                   ";;".join(filters), filters[0])
+        if path:
+            self.export_to(path, self.EXPORT_FILTERS.get(chosen, ""))
+
+    def export_to(self, path: str, extension: str = "") -> str:
+        """Write the analysed image to ``path``: PNG or JPEG is the layer shown, coloured as on the
+        map at full resolution (PNG keeps no-data transparent, JPEG puts it on white); GeoTIFF is
+        a copy of the result's georeferenced file with every layer and its real values."""
+        import shutil
+
+        target = Path(path)
+        suffix = target.suffix.lower()
+        if suffix not in (".png", ".jpg", ".jpeg", ".tif", ".tiff"):
+            target = target.with_name(target.name + (extension or ".png"))
+            suffix = target.suffix.lower()
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if suffix in (".tif", ".tiff"):
+                if Path(self.result.output_path).resolve() != target.resolve():
+                    shutil.copyfile(self.result.output_path, target)
+            else:
+                rgba = self.sym_panel.current_rgba()
+                image = rgba_to_image(rgba if rgba is not None else self._current_layer.data)
+                if suffix in (".jpg", ".jpeg"):   # JPEG has no transparency: no-data on white
+                    from PyQt6.QtGui import QImage, QPainter
+
+                    flat = QImage(image.size(), QImage.Format.Format_RGB32)
+                    flat.fill(Qt.GlobalColor.white)
+                    painter = QPainter(flat)
+                    painter.drawImage(0, 0, image)
+                    painter.end()
+                    image = flat
+                if not image.save(str(target), None, 95):
+                    raise OSError(f"could not write {target}")
+        except OSError as exc:
+            self.banner.show_error(f"The image could not be exported: {exc}")
+            return ""
+        self.banner.show_success(f"Exported {target.name} to {target.parent}")
+        return str(target)
 
     # ------------------------------------------------------------- saving
     def suggested_save_path(self) -> str:

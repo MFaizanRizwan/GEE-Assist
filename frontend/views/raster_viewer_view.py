@@ -42,6 +42,7 @@ from frontend.widgets.probe_cursor import probe_cursor
 from frontend.widgets.raster_legend import RasterLegend, format_value
 from frontend.widgets.toggle_switch import ToggleSwitch
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 PANEL_WIDTH = 320
 MAP_IMAGE_SIZE = 1024  # longer side of the picture sent to the map
@@ -293,7 +294,7 @@ class RasterViewerView(QWidget):
             self.show_preset(self._presets[index])
 
     def _show_error(self, exc: Exception) -> None:
-        self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else "The file could not be shown.")
+        self.banner.show_error(error_text(exc, "The file could not be shown."))
 
     def _set_ready(self, ready: bool) -> None:
         for widget in (self.preset_box, self.fit_button, self.folder_button):

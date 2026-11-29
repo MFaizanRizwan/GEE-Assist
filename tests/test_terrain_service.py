@@ -104,3 +104,21 @@ def test_geographic_dem_converts_cells_to_metres(tmp_path):
     drawn = TerrainService().render(info, "slope")
     peak = float(np.nanmax(drawn.values))
     assert peak < 1.0  # 10 m over ~1.1 km is well under a degree of slope
+
+
+def test_too_small_a_contour_interval_says_which_interval_works(tmp_path):
+    """0.1 m on a mountain range meant tens of thousands of lines: minutes of drawing, one smear."""
+    y, x = np.mgrid[0:60, 0:80]
+    path = write_dem(tmp_path / "mountains.tif", (x * 100.0 + y).astype("float32"))   # 0 .. about 7,960 m
+    service = TerrainService()
+    info = service.describe(str(path))
+    with pytest.raises(TerrainError, match=r"Use an interval of at least 10 m"):
+        service.render(info, "contours", {"interval": 0.1})
+    assert service.render(info, "contours", {"interval": 10}).key == "contours"    # 797 lines: drawn
+    assert service.render(info, "contours", {}).key == "contours"                  # the default interval
+
+
+def test_the_installed_apps_self_check_renders_every_dem_product():
+    import main
+
+    main._check_terrain()

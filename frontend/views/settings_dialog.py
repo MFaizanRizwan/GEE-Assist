@@ -29,6 +29,7 @@ from backend.exceptions import GeeAssistError
 from frontend import theme
 from frontend.widgets.form_widgets import Banner, BusyButton, FormField, PasswordField, link_button
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 GEE_STEPS = """
 <ol style="margin-left:-20px">
@@ -280,7 +281,7 @@ class SettingsDialog(QDialog):
 
     def _on_failed(self, exc: Exception) -> None:
         self.save_button.set_busy(False)
-        self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else "The settings could not be saved.")
+        self.banner.show_error(error_text(exc, "The settings could not be saved."))
 
     # ------------------------------------------------------------- first run: no way round it but signing out
     def _sign_out(self) -> None:

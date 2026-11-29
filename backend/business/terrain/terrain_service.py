@@ -38,6 +38,7 @@ ASPECT_CLASSES: tuple[tuple[str, str], ...] = (
 DEFAULT_AZIMUTH = 315.0
 DEFAULT_ALTITUDE = 45.0
 MAX_PREVIEW = 1600
+MAX_CONTOUR_LEVELS = 1000   # more lines than this cannot be told apart on the preview
 
 
 class TerrainService(ITerrainService):
@@ -154,6 +155,12 @@ class TerrainService(ITerrainService):
         rgb = np.dstack([rgb, rgb, rgb])
         filled = np.where(valid, z, np.nan)
         level = math.ceil(low / interval) * interval
+        count = int((high - level) // interval) + 1 if level < high else 0
+        if count > MAX_CONTOUR_LEVELS:
+            # thousands of lines are one solid smear on the preview, and took minutes to draw
+            smallest = _nice_interval_at_least((high - low) / MAX_CONTOUR_LEVELS)
+            raise TerrainError(f"A {interval:g} m interval gives {count:,} contour lines across {low:,.0f}–{high:,.0f} m. "
+                               f"Use an interval of at least {smallest:g} m.")
         levels = []
         line = np.array([70, 70, 70], dtype=np.uint8)
         while level < high:
@@ -443,6 +450,17 @@ def _finite_range(z: np.ndarray, valid: np.ndarray) -> tuple[float, float]:
     if high <= low:
         high = low + 1.0
     return low, high
+
+
+def _nice_interval_at_least(minimum: float) -> float:
+    """The smallest round interval (1, 2, 5 x 10^n) that is at least ``minimum``."""
+    if minimum <= 0:
+        return 1.0
+    power = 10 ** math.floor(math.log10(minimum))
+    for step in (1, 2, 5, 10):
+        if step * power >= minimum - 1e-12:
+            return step * power
+    return 10 * power
 
 
 def _nice_interval(span: float) -> float:

@@ -56,6 +56,32 @@ def _check_cuda() -> None:
         raise RuntimeError("NVRTC produced no code")
 
 
+def _check_terrain() -> None:
+    """Write a small projected DEM (with no-data) and render every DEM-page product from it: the
+    GeoTIFF reading/writing, map projections and the contour drawing, as the installed app runs them."""
+    import tempfile
+
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from backend.business.terrain.terrain_service import TerrainService
+
+    y, x = np.mgrid[0:120, 0:160]
+    z = (500 + 300 * np.sin(x / 20) * np.cos(y / 15)).astype("float32")
+    z[:5] = -9999
+    with tempfile.TemporaryDirectory() as folder:
+        path = f"{folder}/dem.tif"
+        with rasterio.open(path, "w", driver="GTiff", width=160, height=120, count=1, dtype="float32",
+                           crs="EPSG:32643", transform=from_origin(300000, 3500000, 30, 30), nodata=-9999) as dst:
+            dst.write(z, 1)
+        service = TerrainService()
+        info = service.describe(path)
+        for product in ("elevation", "hillshade", "slope", "aspect", "contours"):
+            service.render(info, product, {})
+        service.save_product(info, "slope", f"{folder}/slope.tif")
+
+
 def _self_check(argv: list[str]) -> bool:
     """``--self-check <file>``: import every package and every app module, check the bundled
     files, write a report and exit (no window). Proves a build contains everything it needs."""
@@ -91,6 +117,7 @@ def _self_check(argv: list[str]) -> bool:
         attempt(f"file {relative}", exists)
     attempt("spaCy model loads", lambda: importlib.import_module("spacy").load("en_core_web_sm"))
     attempt("GPU: CUDA libraries load and compile a kernel", _check_cuda)
+    attempt("DEM: every product renders (contours too)", _check_terrain)
     index = argv.index("--self-check")
     # the module list lets a build be compared with the source: a module left out of a build is
     # not listed at all, so it could not fail above

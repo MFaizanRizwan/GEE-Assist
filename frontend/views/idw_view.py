@@ -72,6 +72,7 @@ from frontend.widgets.raster_canvas import rgba_to_image
 from frontend.widgets.raster_legend import RasterLegend, format_value
 from frontend.widgets.toggle_switch import ToggleSwitch
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 PANEL_WIDTH = 340
 HOVER_DELAY_MS = 40
@@ -1002,7 +1003,7 @@ class IdwView(QWidget):
             self.banner.show_info(f"Map exported to {dialog.exported}")
 
     def _on_error(self, exc: Exception) -> None:
-        self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else "The surface could not be made.")
+        self.banner.show_error(error_text(exc, "The surface could not be made."))
 
     # ================================================================ the value under the pointer
     def _value_at_pixel(self, x: int, y: int):

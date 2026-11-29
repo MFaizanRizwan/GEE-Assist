@@ -34,11 +34,11 @@ from PyQt6.QtWidgets import (
 
 from backend.business.facade import IBusinessFacade
 from backend.dto.vector_dto import POINT, POLYGON, VectorLayerDTO
-from backend.exceptions import GeeAssistError
 from frontend import theme, theming
 from frontend.widgets.form_parts import StatusBanner
 from frontend.widgets.vector_canvas import VectorCanvas
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 PANEL_WIDTH = 300
 
@@ -266,7 +266,7 @@ class VectorMapView(QWidget):
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
         self._set_ready(False)
-        self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else "The shapefile could not be opened.")
+        self.banner.show_error(error_text(exc, "The shapefile could not be opened."))
 
     # ------------------------------------------------------------- details & table
     def _fill_details(self, layer: VectorLayerDTO) -> None:
