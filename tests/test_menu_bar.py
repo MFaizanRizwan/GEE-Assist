@@ -38,8 +38,9 @@ def test_menus_hold_the_expected_items(bar):
                                      "Sign &out", "E&xit"]
     assert _items(bar.edit_menu) == ["&Undo", "&Redo", "Cu&t", "&Copy", "&Paste", "Select &all"]
     assert _items(bar.view_menu) == ["&Dashboard", "&Query Input", "Do&wnloads", "&Account", "A&nalysis",
-                                     "&Reports", "Show analysis ta&ble", "&Side bar", "&Terminal", "&Full screen",
-                                     "&Layout", "&Theme"]
+                                     "&Reports", "&Vector maps", "&Digital Elevation Model", "&IDW interpolation", "&Prediction (ML)",
+                                     "Data &catalog", "Show analysis ta&ble", "&Side bar", "&Terminal",
+                                     "&Full screen", "&Layout", "&Theme"]
     assert _items(bar.terminal_menu)[:4] == ["&Show terminal	Ctrl+`", "&Maximise terminal", "&Clear terminal",
                                              "S&top running command"]
     assert _items(bar.options_menu) == ["&Settings…", "Download &chunk size…", "&Manage users…"]
@@ -119,8 +120,11 @@ def test_edit_items_are_greyed_out_when_they_cannot_apply(bar, form):
 
 
 def test_view_menu_has_a_theme_switcher_set_to_light(bar):
-    assert _items(bar.theme_menu) == ["Light", "Dark – blue-green", "Dark – grey"]
-    assert [a.isChecked() for a in bar.theme_menu.actions()] == [True, False, False]  # light by default
+    assert _items(bar.theme_menu) == ["Light", "Dark – blue-green", "Dark – grey", "Indigo, celadon & gold",
+                                      "Navy, cream & coral", "Skeleton cream, black & green",
+                                      "Seal blue, navy & crimson",
+                                      "Midnight, electric blue & cantaloupe", "Ocean teal, court blue & lime acid"]
+    assert [a.isChecked() for a in bar.theme_menu.actions()] == [True] + [False] * 8  # light by default
 
 
 def test_choosing_another_theme_asks_for_it(bar):
@@ -135,8 +139,8 @@ def test_choosing_another_theme_asks_for_it(bar):
 
 
 def test_view_menu_has_a_layout_switcher_set_to_classical(bar):
-    assert _items(bar.layout_menu) == ["Layout 1", "Layout 2"]
-    assert [a.isChecked() for a in bar.layout_menu.actions()] == [True, False]  # Layout 1 (classical) by default
+    assert _items(bar.layout_menu) == ["Layout 1", "Layout 2", "Layout 3"]
+    assert [a.isChecked() for a in bar.layout_menu.actions()] == [True, False, False]  # Layout 1 (classical) by default
 
 
 def test_choosing_another_layout_asks_for_it(bar):

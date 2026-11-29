@@ -57,10 +57,11 @@ def test_the_open_project_shows_its_name_and_folder(dashboard):
     assert card.path.text() == "D:/work/Project 1"
 
 
-def test_the_only_button_is_see_more_and_only_when_there_is_more(dashboard):
+def test_the_buttons_are_create_open_and_see_more_only_when_there_is_more(dashboard):
     from PyQt6.QtWidgets import QAbstractButton
 
-    assert dashboard.findChildren(QAbstractButton) == [dashboard.see_more]
+    assert set(dashboard.findChildren(QAbstractButton)) == {
+        dashboard.create_project_button, dashboard.open_project_button, dashboard.see_more}
     dashboard.set_projects(_project(1), [_project(1), _project(2)], [_record(1)])
     assert dashboard.see_more.isHidden()  # one result: nothing more to see
     dashboard.set_projects(None, [], [])
@@ -95,7 +96,7 @@ def test_category_labels():
     assert category_label("LULC") == "Land cover" and category_label("Water") == "Water"
 
 
-def test_the_open_projects_name_comes_right_after_the_welcome(dashboard):
+def test_the_open_projects_name_comes_right_after_the_welcome_and_project_buttons(dashboard):
     from backend.dto.user_dto import UserDTO
 
     dashboard.set_user(UserDTO(id="u1", username="ayesha", email="a@example.com", full_name="Ayesha Khan",
@@ -104,10 +105,13 @@ def test_the_open_projects_name_comes_right_after_the_welcome(dashboard):
     dashboard.resize(1200, 800)
     dashboard.show()
     QApplication.processEvents()
-    greeting, name = dashboard.greeting, dashboard.project_heading.name
-    below = name.mapTo(dashboard, name.rect().topLeft()).y() - greeting.mapTo(dashboard, greeting.rect().bottomLeft()).y()
+    greeting, name, buttons = dashboard.greeting, dashboard.project_heading.name, dashboard.create_project_button
+    top = lambda w: w.mapTo(dashboard, w.rect().topLeft()).y()  # noqa: E731
+    bottom = lambda w: w.mapTo(dashboard, w.rect().bottomLeft()).y()  # noqa: E731
     assert greeting.text() == "Welcome, Ayesha" and name.text() == "Project 1"
-    assert 0 <= below <= 60  # the next thing under the welcome
+    # welcome, then Create / Open project, then the project's name: nothing else in between
+    assert 0 <= top(buttons) - bottom(greeting) <= 40
+    assert 0 <= top(name) - bottom(buttons) <= 60
     assert name.mapTo(dashboard, name.rect().topLeft()).x() == greeting.mapTo(dashboard, greeting.rect().topLeft()).x()
     dashboard.hide()
 

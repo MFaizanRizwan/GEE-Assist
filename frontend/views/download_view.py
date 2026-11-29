@@ -34,7 +34,7 @@ from backend.config.download_settings import MAX_CHUNK_SIZE_MB, MIN_CHUNK_SIZE_M
 from backend.dto import DownloadJobDTO, FormDTO
 from backend.dto.download_dto import JOB_COMPLETED, JOB_FAILED, JOB_PAUSED, JOB_QUEUED, JOB_RUNNING
 from backend.exceptions import GeeAssistError
-from frontend import form_theme, layout_mode, palette, theme
+from frontend import accent, form_theme, layout_mode, palette, theme, theming
 from frontend.download_format import format_size, format_speed
 from frontend.widgets.download_rows import CollapsibleSection, CompletedRow, JobRow
 from frontend.widgets.form_parts import StatusBanner
@@ -45,16 +45,17 @@ from frontend.workers.task_worker import run_task
 REFRESH_MS = 500
 NONE = "–"   # shown when no download is running
 
-STYLESHEET = f"""
+def _stylesheet():
+    return f"""
 #DownloadPage {{ background: transparent; }}
-QLabel#PageTitle {{ font-family: "{theme.SERIF}"; font-size: 20pt; color: {theme.INK}; }}
+QLabel#PageTitle {{ font-family: "{theme.SERIF}"; font-size: 20.6pt; color: {theme.INK}; }}
 QLabel#PageSubtitle {{ color: {theme.MUTED}; }}
 QFrame#StatsCard, QFrame#DownloadSection {{
     background: {theme.WHITE}; border: 1px solid {theme.BORDER}; border-radius: 12px;
 }}
 QFrame#StatsCard QLabel, QFrame#DownloadSection QLabel {{ background: transparent; }}
-QLabel#StatName {{ color: {theme.MUTED}; font-size: 8.5pt; font-weight: 600; letter-spacing: 0.5px; }}
-QLabel#StatValue {{ color: {theme.INK}; font-size: 15pt; }}
+QLabel#StatName {{ color: {theme.MUTED}; font-size: 8pt; font-weight: 600; letter-spacing: 0.5px; }}
+QLabel#StatValue {{ color: {theme.INK}; font-size: 16.2pt; }}
 QLabel#ChunkSetting {{ color: {theme.MUTED}; font-size: 9pt; }}
 QFrame#SectionHeader {{
     border: none; border-bottom: 1px solid {form_theme.HEADER_LINE};
@@ -65,26 +66,26 @@ QFrame#SectionHeader {{
 QLabel#SectionHeaderText {{ color: {theme.INK}; font-weight: 600; letter-spacing: 0.6px; }}
 QToolButton#SectionToggle {{ border: none; background: transparent; padding: 2px; }}
 QFrame#JobRow {{ border: none; border-top: 1px solid {theme.BORDER}; background: transparent; }}
-QLabel#SatelliteIcon {{ font-family: "Segoe UI Emoji"; font-size: 20pt; }}
-QLabel#JobTitle {{ color: {theme.INK}; font-size: 11pt; }}
+QLabel#SatelliteIcon {{ font-family: "Segoe UI Emoji"; font-size: 20.6pt; }}
+QLabel#JobTitle {{ color: {theme.INK}; font-size: 10pt; }}
 QLabel#JobStatus {{ color: {theme.INK}; font-weight: 600; letter-spacing: 0.4px; }}
 QLabel#JobEta, QLabel#JobSize, QLabel#JobWhen {{ color: {theme.TEXT}; }}
 QLabel#JobError {{ color: {theme.ERROR}; font-size: 9pt; }}
 QProgressBar#JobProgress {{ background: {theme.PROGRESS_TRACK}; border: none; border-radius: 4px; }}
 QProgressBar#JobProgress::chunk {{
     border-radius: 4px;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {theme.LEAF}, stop:1 {theme.OCEAN});
+    background: {theme.ACCENT_SOLID};
 }}
 QProgressBar#JobProgress[state="paused"]::chunk {{ background: {theme.PROGRESS_PAUSED}; }}
 QProgressBar#JobProgress[state="failed"]::chunk {{ background: {theme.PROGRESS_FAILED}; }}
 QPushButton#OpenButton {{
-    color: {theme.WHITE}; font-size: 11pt; border: none; border-radius: 6px; padding: 0;
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {theme.OPEN_BUTTON_TOP}, stop:1 {theme.LEAF});
+    color: {theme.ACCENT_TEXT}; font-size: 10pt; border: none; border-radius: 6px; padding: 0;
+    background: {theme.ACCENT_SOLID};
 }}
-QPushButton#OpenButton:hover {{ background: {theme.LEAF_DARK}; }}
+QPushButton#OpenButton:hover {{ background: {theme.ACCENT_SOLID_HOVER}; }}
 QPushButton#ViewButton {{
     color: {theme.INK}; background: {theme.WHITE}; border: 1px solid {theme.BORDER_STRONG};
-    border-radius: 6px; padding: 0 14px; font-size: 9.5pt;
+    border-radius: 6px; padding: 0 14px; font-size: 9pt;
 }}
 QPushButton#ViewButton:hover {{ background: {theme.FOAM}; border-color: {theme.BORDER_HOVER}; }}
 QPushButton#ViewButton:disabled {{ color: {theme.SUBTLE}; border-color: {theme.BORDER}; }}
@@ -120,26 +121,42 @@ _MODERN_COLORS = {
         paused="#7A7A7A", failed="#D08A80", error="#FF8A80", success="#A6E22E",
     ),
 }
-MC = _MODERN_COLORS.get(palette.THEME, _MODERN_COLORS["dark-green"])
+def _mc() -> dict:
+    """The modern colours for the active theme; the accent follows the theme like every button."""
+    colors = dict(_MODERN_COLORS.get(palette.THEME,
+                                     _MODERN_COLORS["dark-green" if palette.IS_DARK else "light"]))
+    if palette.THEME in palette.THREE_COLOUR_THEMES:  # a three-colour theme: its own surfaces and text
+        p = palette.ACTIVE
+        colors.update(page=p["PAGE_BG"], card=p["WHITE"], field=p["FIELD_BG"], border=p["BORDER"],
+                      border_strong=p["BORDER_STRONG"], border_hover=p["BORDER_HOVER"], ink=p["INK"],
+                      text=p["TEXT"], muted=p["MUTED"], subtle=p["SUBTLE"], accent_soft=p["ACCENT_SOFT"],
+                      second=p["OCEAN"], track=p["PROGRESS_TRACK"], grid=p["CHART_GRID"],
+                      paused=p["PROGRESS_PAUSED"], failed=p["PROGRESS_FAILED"], error=p["ERROR"],
+                      success=p["SUCCESS"])
+    colors.update(accent=accent.SOLID, accent_dk=accent.SOLID_HOVER, accent_text=accent.SOLID,
+                  on_accent=accent.TEXT)
+    return colors
 MONO = "Consolas"
 SIDE_WIDTH = 300
 
-MODERN_STYLESHEET = f"""
+def _modern_stylesheet():
+    MC = _mc()
+    return f"""
 #DownloadPage, QWidget#DownloadContent {{ background: {MC['page']}; }}
 #DownloadPage QScrollArea {{ background: {MC['page']}; border: none; }}
 #DownloadPage QLabel {{ background: transparent; color: {MC['text']}; }}
 
 /* ---- header ---- */
 QLabel#PageEyebrow {{ color: {MC['muted']}; font-family: "{MONO}"; font-size: 8pt; letter-spacing: 1.5px; }}
-QLabel#PageTitle {{ color: {MC['ink']}; font-family: "{theme.SANS}"; font-size: 18pt; font-weight: 700; }}
-QLabel#PageSubtitle {{ color: {MC['muted']}; font-size: 9.5pt; }}
+QLabel#PageTitle {{ color: {MC['ink']}; font-family: "{theme.SANS}"; font-size: 20.6pt; font-weight: 700; }}
+QLabel#PageSubtitle {{ color: {MC['muted']}; font-size: 9pt; }}
 
 /* ---- cards ---- */
 QFrame#StatsCard, QFrame#DownloadSection {{
     background: {MC['card']}; border: 1px solid {MC['border']}; border-radius: 10px;
 }}
 QFrame#StatsCard QLabel, QFrame#DownloadSection QLabel {{ background: transparent; }}
-QLabel#CardTitle {{ color: {MC['ink']}; font-weight: 700; font-size: 10.5pt; }}
+QLabel#CardTitle {{ color: {MC['ink']}; font-weight: 700; font-size: 10pt; }}
 QLabel#LiveDot {{ color: {MC['accent']}; font-size: 10pt; }}
 
 /* ---- left column: Source dataset and Transfer settings ---- */
@@ -147,9 +164,9 @@ QFrame#SideCard {{ background: {MC['card']}; border: 1px solid {MC['border']}; b
 QFrame#SideCard QLabel {{ background: transparent; }}
 QFrame#SourceHero {{ background: {MC['field']}; border: 1px solid {MC['border']}; border-radius: 8px; }}
 QLabel#SourceSub {{ color: {MC['muted']}; font-family: "{MONO}"; font-size: 8pt; }}
-QLabel#SourceValue {{ color: {MC['ink']}; font-family: "{MONO}"; font-size: 9.5pt; }}
+QLabel#SourceValue {{ color: {MC['ink']}; font-family: "{MONO}"; font-size: 9pt; }}
 QLabel#SourceTotal {{ color: {MC['ink']}; font-family: "{MONO}"; font-size: 10pt; font-weight: 700; }}
-QLabel#Coordinates {{ color: {MC['text']}; font-family: "{MONO}"; font-size: 8.5pt; background: transparent; }}
+QLabel#Coordinates {{ color: {MC['text']}; font-family: "{MONO}"; font-size: 8pt; background: transparent; }}
 QScrollArea#CoordinateList {{ background: {MC['field']}; border: 1px solid {MC['border']}; border-radius: 8px; }}
 QScrollArea#CoordinateList > QWidget > QWidget {{ background: {MC['field']}; }}
 QScrollArea#CoordinateList QLabel#Coordinates {{ padding: 8px 10px; }}
@@ -160,13 +177,13 @@ QFrame#StatTiles {{ background: transparent; border: none; border-top: 1px solid
     border-bottom: 1px solid {MC['border']}; border-radius: 0; }}
 QFrame#StatTile {{ background: transparent; border: none; border-right: 1px solid {MC['border']}; border-radius: 0; }}
 QFrame#StatTile[last="true"] {{ border-right: none; }}
-QLabel#StatName {{ color: {MC['muted']}; font-family: "{MONO}"; font-size: 7.5pt; letter-spacing: 1px; }}
-QLabel#StatValue {{ color: {MC['ink']}; font-family: "{MONO}"; font-size: 14pt; }}
+QLabel#StatName {{ color: {MC['muted']}; font-family: "{MONO}"; font-size: 8pt; letter-spacing: 1px; }}
+QLabel#StatValue {{ color: {MC['ink']}; font-family: "{MONO}"; font-size: 12.7pt; }}
 
 /* ---- chart legend and chunk setting ---- */
 QLabel#LegendSpeed {{ color: {MC['accent_text']}; font-size: 9pt; }}
 QLabel#LegendAverage {{ color: {MC['second']}; font-size: 9pt; }}
-QLabel#ChartCaption {{ color: {MC['subtle']}; font-family: "{MONO}"; font-size: 7.5pt; letter-spacing: 1px; }}
+QLabel#ChartCaption {{ color: {MC['subtle']}; font-family: "{MONO}"; font-size: 8pt; letter-spacing: 1px; }}
 QLabel#ChunkSetting {{ color: {MC['text']}; font-family: "{MONO}"; font-size: 9pt; }}
 
 /* ---- buttons ---- */
@@ -198,9 +215,9 @@ QWidget#SectionBody {{ background: transparent; }}
 #DownloadPage QLabel#Muted {{ color: {MC['muted']}; }}
 QFrame#JobRow {{ border: none; border-top: 1px solid {MC['border']}; border-radius: 0; background: transparent; }}
 QFrame#JobRow:hover {{ background: {MC['field']}; }}
-QLabel#SatelliteIcon {{ font-family: "Segoe UI Emoji"; font-size: 16pt; }}
+QLabel#SatelliteIcon {{ font-family: "Segoe UI Emoji"; font-size: 16.2pt; }}
 QLabel#JobTitle {{ color: {MC['ink']}; font-size: 10pt; font-weight: 700; }}
-QLabel#JobStatus {{ color: {MC['accent_text']}; font-family: "{MONO}"; font-size: 8.5pt; letter-spacing: 0.6px; }}
+QLabel#JobStatus {{ color: {MC['accent_text']}; font-family: "{MONO}"; font-size: 8pt; letter-spacing: 0.6px; }}
 QLabel#JobStatus[state="paused"], QLabel#JobStatus[state="queued"] {{ color: {MC['muted']}; }}
 QLabel#JobStatus[state="failed"] {{ color: {MC['error']}; }}
 QLabel#JobEta, QLabel#JobSize, QLabel#JobWhen {{ color: {MC['text']}; font-family: "{MONO}"; font-size: 9pt; }}
@@ -212,7 +229,7 @@ QProgressBar#JobProgress[state="failed"]::chunk {{ background: {MC['failed']}; }
 
 /* ---- footer ---- */
 QFrame#DownloadFooter {{ background: {MC['page']}; border-top: 1px solid {MC['border']}; }}
-QLabel#FooterText {{ color: {MC['muted']}; font-size: 8.5pt; }}
+QLabel#FooterText {{ color: {MC['muted']}; font-size: 8pt; }}
 
 /* ---- scrollbars ---- */
 #DownloadPage QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
@@ -232,7 +249,7 @@ class DownloadView(QWidget):
         super().__init__(parent)
         self.setObjectName("DownloadPage")
         self._modern = layout_mode.is_modern()
-        self.setStyleSheet(MODERN_STYLESHEET if self._modern else STYLESHEET)
+        theming.styled(self, _modern_stylesheet if self._modern else _stylesheet)
         self._facade = facade
         self._rows: dict[str, tuple[CollapsibleSection, QWidget]] = {}
         self._peak = 0.0
@@ -384,11 +401,8 @@ class DownloadView(QWidget):
 
         self.chart = SpeedChart()
         self.chart.setMinimumHeight(190)
-        self.chart.set_colors(
-            background=MC["card"], border=MC["card"], grid=MC["grid"],
-            speed=MC["accent"], average=MC["second"], radius=0,
-            tooltip="Download speed over the last minute (lime) and the download's average speed (blue)",
-        )
+        self._colour_modern_chart()
+        theming.on_theme_changed(self._colour_modern_chart)  # the chart is painted, not styled
         legend = QHBoxLayout()
         legend.setSpacing(16)
         legend.addWidget(QLabel("━  Download speed", objectName="LegendSpeed"))
@@ -485,16 +499,25 @@ class DownloadView(QWidget):
         self.refresh()
         self.download_started.emit(job)
 
+    def _colour_modern_chart(self) -> None:
+        mc = _mc()
+        self.chart.set_colors(
+            background=mc["card"], border=mc["card"], grid=mc["grid"],
+            speed=mc["accent"], average=mc["second"], radius=0,
+            tooltip="Download speed over the last minute (lime) and the download's average speed (blue)",
+        )
+        self.chart.update()
+
     def _on_connection(self, available: bool) -> None:
         if available:
             self.connection.setText("GEE Connection: Active")
-            self.connection.setStyleSheet(f"color: {MC['success'] if self._modern else theme.SUCCESS};")
+            self.connection.setStyleSheet(f"color: {_mc()['success'] if self._modern else theme.SUCCESS};")
         else:
             self.connection.setText(
                 "GEE Connection: not available (check GEE_PROJECT, `earthengine authenticate` "
                 "and that the Earth Engine API is enabled for the project)"
             )
-            self.connection.setStyleSheet(f"color: {MC['error'] if self._modern else theme.ERROR};")
+            self.connection.setStyleSheet(f"color: {_mc()['error'] if self._modern else theme.ERROR};")
 
     def _start_job(self, job: DownloadJobDTO) -> None:
         action = self._facade.retry_failed_chunks if job.status == JOB_FAILED else self._facade.resume_download

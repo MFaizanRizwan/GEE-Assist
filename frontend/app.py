@@ -19,6 +19,7 @@ from backend.bootstrap import build_business_facade
 from backend.business.facade import IBusinessFacade
 from backend.dto.user_dto import UserDTO
 from frontend.assets import APP_ICON
+from frontend.fonts import load_fonts
 from frontend.form_theme import apply_palette
 from frontend.qt_messages import install_message_filter
 from frontend.restart import start_again
@@ -87,12 +88,16 @@ class AppController(QObject):
 
 
 def run() -> int:
+    from frontend.error_log import install_error_log
+
+    install_error_log()   # warnings, errors and their causes go to a log file the user can send
     _use_own_taskbar_icon()
     _quiet_ffmpeg()
     install_message_filter()  # e.g. the video player's harmless shutdown warnings
     app = QApplication(sys.argv)
     app.setApplicationName("GEE-Assist")
     app.setWindowIcon(QIcon(str(APP_ICON)))
+    load_fonts()  # register the bundled Sora / Work Sans / IBM Plex Mono families before anything renders
     apply_palette(app)  # the chosen theme, whatever colour scheme Windows uses
     apply_theme(app)
     install_wheel_guard(app)  # wheel only edits a field the user has selected
@@ -102,8 +107,30 @@ def run() -> int:
         return 0
 
     facade = build_business_facade()
+    facade.cleanup_after_update()   # Setups an earlier update downloaded
     # Pause the active download cleanly so its files are closed and it resumes next time.
     app.aboutToQuit.connect(facade.shutdown_downloads)
     controller = AppController(facade)
     controller.start()
-    return app.exec()
+    code = app.exec()
+    return finish(code)
+
+
+def finish(code: int) -> int:
+    """After the window closes: let background tasks finish before Python shuts down.
+
+    A task still running when the interpreter tears itself down used to crash the process
+    (or print "wrapped C/C++ object ... has been deleted"). Running ones get a few seconds;
+    if one is stuck (a slow network call), the logs are flushed and the process ends at once,
+    instead of letting that thread run into a half-dismantled interpreter."""
+    import logging
+
+    from frontend.workers import task_worker
+
+    if not task_worker.shutdown(timeout_ms=3000):
+        logging.shutdown()
+        for stream in (sys.stdout, sys.stderr):   # None in the installed app: it has no console
+            if stream is not None:
+                stream.flush()
+        os._exit(code)
+    return code

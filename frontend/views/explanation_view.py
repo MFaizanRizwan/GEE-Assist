@@ -21,8 +21,8 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
+    QStackedWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -31,22 +31,34 @@ from PyQt6.QtWidgets import (
 from backend.business.facade import IBusinessFacade
 from backend.dto.explanation_dto import ExplanationDTO, ExplanationRequestDTO, RasterMetadataDTO
 from backend.dto.result_dto import ResultDTO
-from backend.exceptions import GeeAssistError
-from frontend import theme
+from backend.exceptions import GeeAssistError, ProRequiredError
+from frontend import layout_mode, palette, theme, theming
+from frontend.widgets.earth_loader import EarthLoader
+from frontend.widgets.layer_meaning import meaning
+from frontend.widgets.layer_values import layer_value
+from frontend.widgets.map_area import MapArea
+from frontend.widgets.raster_canvas import rgba_to_image
 from frontend.widgets.form_parts import StatusBanner
 from frontend.widgets.raster_legend import format_value
 from frontend.workers.task_worker import run_task
 
-METADATA_WIDTH = 420
+MAP_SIZE = 1024             # longest side of the result map drawn beside the words
+METADATA_HEIGHT = 220      # the folded-open 'what was sent' panel
 
-STYLESHEET = f"""
+def _stylesheet():
+    return f"""
 #ExplanationPage {{ background: transparent; }}
-QLabel#PageTitle {{ font-family: "{theme.SERIF}"; font-size: 20pt; color: {theme.INK}; }}
+QLabel#PageTitle {{ font-family: "{theme.SERIF}"; font-size: 20.6pt; color: {theme.INK}; }}
 QLabel#PageSubtitle {{ color: {theme.MUTED}; }}
 QFrame#ExplanationCard {{ background: {theme.WHITE}; border: 1px solid {theme.BORDER}; border-radius: 12px; }}
 QFrame#ExplanationCard QLabel {{ background: transparent; }}
-QLabel#StepTitle {{ color: {theme.INK}; font-weight: 700; font-size: 10.5pt; }}
+QLabel#StepTitle {{ color: {theme.INK}; font-weight: 700; font-size: 10pt; }}
 QTextBrowser {{ background: transparent; border: none; color: {theme.TEXT}; }}
+QTextBrowser#MetadataView {{ background: {theme.FIELD_BG}; border: 1px solid {theme.BORDER}; border-radius: 8px; }}
+QPushButton#FoldButton {{
+    background: transparent; border: none; color: {theme.OCEAN}; font-weight: 600; padding: 4px 0; text-align: left;
+}}
+QPushButton#FoldButton:hover {{ color: {theme.OCEAN_DARK}; text-decoration: underline; }}
 """
 
 WAITING_TEXT = "Gemini's explanation appears here."
@@ -61,7 +73,7 @@ class ExplanationView(QWidget):
     def __init__(self, facade: IBusinessFacade, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("ExplanationPage")
-        self.setStyleSheet(STYLESHEET)
+        theming.styled(self, _stylesheet)
         self._facade = facade
         self.result: ResultDTO | None = None
         self.request: ExplanationRequestDTO | None = None
@@ -75,26 +87,31 @@ class ExplanationView(QWidget):
         self.subtitle.setWordWrap(True)
         self.back_button = QPushButton("← Back to analysis", objectName="SecondaryButton")
         self.banner = StatusBanner()
-        self.progress = QProgressBar(objectName="BusyBar")
-        self.progress.setRange(0, 0)  # busy, no percentage
-        self.progress.setTextVisible(False)
-        self.progress.setMaximumHeight(6)
-        self.progress.hide()
 
-        # ---- left: what was analysed, the metadata before and after
-        self.metadata_view = QTextBrowser()
-        self.metadata_view.setOpenLinks(False)
-        metadata_card = QFrame(objectName="ExplanationCard")
-        metadata_card.setFixedWidth(METADATA_WIDTH)
-        left = QVBoxLayout(metadata_card)
+        # ---- left: the analysed result's map, so every claim can be checked against the picture
+        self.map_area = MapArea(dark=layout_mode.is_modern() or palette.IS_DARK)
+        self.map_area.setMinimumHeight(260)
+        self.map_note = QLabel("The result's map appears here.", objectName="Muted")
+        self.map_note.setWordWrap(True)
+        map_card = QFrame(objectName="ExplanationCard")
+        left = QVBoxLayout(map_card)
         left.setContentsMargins(16, 14, 16, 14)
-        left.addWidget(QLabel("What was sent to Gemini", objectName="StepTitle"))
-        left.addWidget(self.metadata_view, 1)
+        left.setSpacing(8)
+        left.addWidget(QLabel("The result", objectName="StepTitle"))
+        left.addWidget(self.map_area, 1)
+        left.addWidget(self.map_note)
 
-        # ---- right: Gemini's explanation
+        # ---- right: Gemini's explanation, with what was sent to Gemini folded beneath it
         self.answer_view = QTextBrowser()
         self.answer_view.setOpenExternalLinks(True)
         self.answer_view.setPlaceholderText(WAITING_TEXT)
+        self.metadata_view = QTextBrowser(objectName="MetadataView")
+        self.metadata_view.setOpenLinks(False)
+        self.metadata_view.setFixedHeight(METADATA_HEIGHT)
+        self.metadata_view.hide()  # folded: the words and the map lead
+        self.fold_button = QPushButton("Show what was sent to Gemini", objectName="FoldButton")
+        self.fold_button.setCheckable(True)
+        self.fold_button.toggled.connect(self._fold_metadata)
         self.sent_label = QLabel(objectName="Muted")
         self.sent_label.setWordWrap(True)
         self.again_button = QPushButton("Explain again", objectName="SecondaryButton")
@@ -103,13 +120,25 @@ class ExplanationView(QWidget):
         self.report_button = QPushButton("PDF report", objectName="PrimaryButton")
         self.report_button.setToolTip("Make a PDF of this explanation, with the analysis picture on top, "
                                       "and export it if you like")
+        # While Gemini works, a rotating Earth replaces the answer area.
+        self.answer_loader = EarthLoader(
+            "Explaining the result…", "Gemini is reading the GeoTIFF and its metadata.", size=120
+        )
+        self.answer_stack = QStackedWidget()
+        self.answer_stack.addWidget(self.answer_view)      # 0: the explanation
+        self.answer_stack.addWidget(self.answer_loader)    # 1: the loader
+
         answer_card = QFrame(objectName="ExplanationCard")
         right = QVBoxLayout(answer_card)
-        right.setContentsMargins(16, 14, 16, 14)
+        right.setContentsMargins(20, 14, 20, 14)
+        right.setSpacing(8)
         right.addWidget(QLabel("Gemini's explanation", objectName="StepTitle"))
-        right.addWidget(self.answer_view, 1)
+        right.addWidget(self.answer_stack, 1)
+        right.addWidget(self.fold_button, 0, Qt.AlignmentFlag.AlignLeft)
+        right.addWidget(self.metadata_view)
+        right.addWidget(self.sent_label)
         buttons = QHBoxLayout()
-        buttons.addWidget(self.sent_label, 1)
+        buttons.addStretch(1)
         for button in (self.again_button, self.copy_button, self.folder_button, self.report_button):
             buttons.addWidget(button)
         right.addLayout(buttons)
@@ -120,16 +149,15 @@ class ExplanationView(QWidget):
         titles.addWidget(self.subtitle)
         header.addLayout(titles, 1)
         header.addWidget(self.back_button, 0, Qt.AlignmentFlag.AlignTop)
-        body = QHBoxLayout()
+        body = QHBoxLayout()  # the map beside the words, each taking half
         body.setSpacing(14)
-        body.addWidget(metadata_card)
+        body.addWidget(map_card, 1)
         body.addWidget(answer_card, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(10)
         layout.addLayout(header)
         layout.addWidget(self.banner)
-        layout.addWidget(self.progress)
         layout.addLayout(body, 1)
 
         for button in (self.back_button, self.again_button, self.copy_button, self.folder_button,
@@ -151,11 +179,42 @@ class ExplanationView(QWidget):
         self.metadata_view.clear()
         self.answer_view.clear()
         self.sent_label.clear()
+        self._show_map(result)
         self._set_busy(True)
-        self.banner.show_info("Saving the result in the project and reading its metadata…")
+        self.banner.clear()
         run_task(self, self._facade.prepare_explanation, result,
                  on_success=lambda request, run=self._run: self._on_prepared(run, request),
                  on_error=lambda exc, run=self._run: self._on_failed(run, exc))
+
+    def _show_map(self, result: ResultDTO) -> None:
+        """Draw the result's first layer beside the words, in the background."""
+        self.map_area.clear()
+        self.map_note.setText("Drawing the result's map…")
+        run_task(self, self._facade.get_map_layers, result, MAP_SIZE,
+                 on_success=lambda layers, run=self._run: self._on_map(run, layers),
+                 on_error=lambda _exc, run=self._run: self._on_map(run, []))
+
+    def _on_map(self, run: int, layers) -> None:
+        if run != self._run:
+            return  # an earlier explanation's map
+        try:
+            layer = list(layers)[0]
+            self.map_area.set_image(rgba_to_image(layer.data), layer.bounds, layer.width)
+            self.map_area.set_value_probe(lambda x, y, layer=layer: layer_value(layer, x, y))
+            legend = layer.legend
+            if legend.kind == "scale":
+                self.map_area.show_legend_scale(layer.name, tuple(legend.colours), legend.low, legend.high,
+                                                meaning(layer.id, layer.style))
+            elif legend.kind == "classes":
+                self.map_area.show_legend_classes(legend.title or layer.name,
+                                                  list(zip(legend.labels, legend.colours)))
+            self.map_note.setText(f"{layer.name}: the picture Gemini was given, with its legend and scale.")
+        except (IndexError, TypeError, ValueError, AttributeError):
+            self.map_note.setText("The result's map could not be drawn; the explanation is unaffected.")
+
+    def _fold_metadata(self, shown: bool) -> None:
+        self.metadata_view.setVisible(shown)
+        self.fold_button.setText("Hide what was sent to Gemini" if shown else "Show what was sent to Gemini")
 
     def explain_again(self) -> None:
         """Ask Gemini again for the same result (e.g. after an error, or for another wording)."""
@@ -180,9 +239,7 @@ class ExplanationView(QWidget):
 
     def _send(self, request: ExplanationRequestDTO) -> None:
         self._set_busy(True)
-        previews = len(request.previews)
-        self.banner.show_info(f"Sending {Path(request.tif_path).name}, {previews} layer preview"
-                              f"{'s' if previews != 1 else ''} and the metadata to Gemini…")
+        self.banner.clear()
         run_task(self, self._facade.explain_analysis_result, request,
                  on_success=lambda explanation, run=self._run: self._on_explained(run, explanation),
                  on_error=lambda exc, run=self._run: self._on_failed(run, exc))
@@ -197,7 +254,7 @@ class ExplanationView(QWidget):
         if explanation.saved_path:
             self.banner.show_success(f"Explanation saved to {explanation.saved_path}")
         else:
-            self.banner.show_info("The explanation could not be saved in the project; copy it to keep it.")
+            self.banner.show_error("The explanation could not be saved in the project; copy it to keep it.")
         self.explanation_ready.emit(explanation)
 
     def _on_failed(self, run: int, exc: Exception) -> None:
@@ -206,6 +263,14 @@ class ExplanationView(QWidget):
         self._set_busy(False)
         self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else
                                f"The explanation could not be made: {exc}")
+        if isinstance(exc, ProRequiredError):
+            self.offer_pro(str(exc))
+
+    def offer_pro(self, reason: str) -> None:
+        """AI explanations need GEE-Assist Pro: show how to get it (Explain again works once it is on)."""
+        from frontend.views.pro_dialog import offer_pro
+
+        offer_pro(self, self._facade, reason)
 
     # ------------------------------------------------------------- actions
     def copy_explanation(self) -> None:
@@ -227,7 +292,7 @@ class ExplanationView(QWidget):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        self.progress.setVisible(busy)
+        self.answer_stack.setCurrentWidget(self.answer_loader if busy else self.answer_view)
         self._update_buttons()
 
     def _update_buttons(self) -> None:
@@ -284,5 +349,5 @@ def _section(title: str, rows: list[tuple[str, str]]) -> str:
         f"<tr><td style='color:{theme.MUTED}; padding:2px 10px 2px 0; white-space:nowrap'>{html.escape(label)}</td>"
         f"<td style='color:{theme.INK}; padding:2px 0'>{html.escape(str(value))}</td></tr>"
         for label, value in rows if value != "")
-    return (f"<p style='margin:10px 0 4px 0; color:{theme.MUTED}; font-size:8.5pt; font-weight:600'>"
+    return (f"<p style='margin:10px 0 4px 0; color:{theme.MUTED}; font-size:8pt; font-weight:600'>"
             f"{html.escape(title.upper())}</p><table cellspacing='0'>{cells}</table>")

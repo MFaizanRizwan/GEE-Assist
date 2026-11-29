@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -32,10 +32,34 @@ class UserDTO:
     created_at: datetime | None = None
     last_login_at: datetime | None = None
     app_version: str | None = None
+    # GEE-Assist Pro (the AI features): lifetime for admins, for users until pro_expires_at.
+    pro_expires_at: datetime | None = None
 
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
+
+    def pro_active(self, now: datetime | None = None) -> bool:
+        """True while the AI features are unlocked. Ends by itself once ``pro_expires_at`` has passed."""
+        if self.is_admin:
+            return True
+        if self.pro_expires_at is None:
+            return False
+        return self.pro_expires_at > (now or datetime.now(timezone.utc))
+
+    @property
+    def has_pro(self) -> bool:
+        return self.pro_active()
+
+    @property
+    def plan_text(self) -> str:
+        """"Pro · lifetime", "Pro · until 29 Dec 2026", "Pro ended 29 Dec 2026" or "Free"."""
+        if self.is_admin:
+            return "Pro · lifetime (administrator)"
+        if self.pro_expires_at is None:
+            return "Free"
+        day = self.pro_expires_at.astimezone().strftime("%d %b %Y")
+        return f"Pro · until {day}" if self.has_pro else f"Free · Pro ended {day}"
 
     @property
     def initials(self) -> str:
@@ -58,6 +82,7 @@ class UserDTO:
             created_at=_parse_datetime(data.get("created_at")),
             last_login_at=_parse_datetime(data.get("last_login_at")),
             app_version=data.get("app_version"),
+            pro_expires_at=_parse_datetime(data.get("pro_expires_at")),
         )
 
     def to_api(self) -> dict[str, Any]:

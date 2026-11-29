@@ -26,6 +26,7 @@ from backend.business.facade import IBusinessFacade
 from backend.dto.user_dto import UserDTO
 from backend.dto.validation_dto import ValidationDTO
 from frontend import theme
+from frontend import theming
 from frontend.views.account_dialogs import PASSWORD_HINT
 from frontend.widgets.form_widgets import Banner, BusyButton, PasswordField, add_soft_shadow
 from frontend.widgets.inline_edit import InlineEdit
@@ -86,9 +87,8 @@ class Avatar(QLabel):
         # Scoped to the avatar itself: unscoped, the circle style also applied to the avatar's tooltip,
         # drawing it as a huge gradient banner.
         self.setStyleSheet(
-            f"QLabel#Avatar {{ border-radius: {size // 2}px; color: {theme.WHITE}; font-family: '{theme.SERIF}';"
-            f"font-size: {max(9, size // 4)}pt;"
-            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {theme.LEAF}, stop:1 {theme.OCEAN}); }}"
+            f"QLabel#Avatar {{ border-radius: {size // 2}px; color: {theme.ACCENT_TEXT}; font-family: '{theme.SERIF}';"
+            f"font-size: {max(9, size // 4)}pt; background: {theme.ACCENT_SOLID}; }}"
         )
 
     def set_user(self, user: UserDTO, photo: bytes | None = None) -> None:
@@ -125,7 +125,7 @@ _EDITABLE = {
     "phone_number": "Click to change your phone number",
 }
 _ROWS = (("full_name", "Full name"), ("username", "Username"), ("email", "Email"), ("phone_number", "Phone"),
-         ("role", "Role"), ("provider", "Sign-in method"), ("created", "Member since"),
+         ("role", "Role"), ("plan", "Plan"), ("provider", "Sign-in method"), ("created", "Member since"),
          ("last_login", "Last sign-in"))
 
 
@@ -173,7 +173,7 @@ class AccountView(QFrame):
                 value = QLabel()
                 value.setMinimumHeight(38)
                 value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                value.setStyleSheet(f"color: {theme.INK}; padding-left: 5px;")  # lines up with the editors
+                theming.styled(value, lambda: f"color: {theme.INK}; padding-left: 5px;")  # lines up with the editors
                 grid.addWidget(value, row, 1, Qt.AlignmentFlag.AlignTop)
                 self._values[key] = value
         grid.setColumnStretch(1, 1)
@@ -182,11 +182,11 @@ class AccountView(QFrame):
         self.photo = PhotoButton(184)
         self.greeting = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.greeting.setWordWrap(True)
-        self.greeting.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 17pt; color: {theme.INK};")
+        theming.styled(self.greeting, lambda: f"font-family: '{theme.SERIF}'; font-size: 16.2pt; color: {theme.INK};")
         photo_hint = QLabel("Click the photo to change it", objectName="FieldHint",
                             alignment=Qt.AlignmentFlag.AlignCenter)
         self.photo_menu = QMenu(self)
-        self.photo_menu.setStyleSheet(theme.MENU_STYLE)
+        theming.styled(self.photo_menu, lambda: theme.MENU_STYLE)
         self.change_photo_action = self.photo_menu.addAction("Change photo…")
         self.remove_photo_action = self.photo_menu.addAction("Remove photo")
         photo_column = QVBoxLayout()
@@ -194,6 +194,13 @@ class AccountView(QFrame):
         photo_column.addWidget(self.photo, 0, Qt.AlignmentFlag.AlignHCenter)
         photo_column.addWidget(self.greeting)
         photo_column.addWidget(photo_hint)
+        # GEE-Assist Pro (the AI features): users buy it a month at a time; admins have it for life.
+        self.pro_button = QPushButton("Get Pro…", objectName="PrimaryButton")
+        self.pro_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pro_button.setMinimumHeight(40)
+        self.pro_button.setToolTip("Unlock the AI features: 99 PKR for 30 days by Easypaisa, JazzCash or SadaPay")
+        photo_column.addSpacing(6)
+        photo_column.addWidget(self.pro_button)
         photo_column.addStretch(1)
         photo_box = QWidget()
         photo_box.setFixedWidth(260)
@@ -207,7 +214,7 @@ class AccountView(QFrame):
         # ---- password (only for accounts that sign in with one)
         self.password_section = QWidget()
         heading = QLabel("Change password")
-        heading.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 14pt; color: {theme.INK};")
+        theming.styled(heading, lambda: f"font-family: '{theme.SERIF}'; font-size: 12.7pt; color: {theme.INK};")
         intro = QLabel("Type your current password, then the new one twice. It is changed when you save.",
                        objectName="Muted")
         intro.setWordWrap(True)
@@ -224,7 +231,7 @@ class AccountView(QFrame):
             password_row.addWidget(field, 1, Qt.AlignmentFlag.AlignTop)
         separator = QFrame()
         separator.setFixedHeight(1)
-        separator.setStyleSheet(f"background: {theme.BORDER};")
+        theming.styled(separator, lambda: f"background: {theme.BORDER};")
         password_layout = QVBoxLayout(self.password_section)
         password_layout.setContentsMargins(0, 0, 0, 0)
         password_layout.setSpacing(10)
@@ -259,6 +266,7 @@ class AccountView(QFrame):
         layout.addStretch(1)
         layout.addWidget(self.save_bar)
 
+        self.pro_button.clicked.connect(self.open_pro)
         self.photo.clicked.connect(self.show_photo_menu)
         self.change_photo_action.triggered.connect(self.choose_photo)
         self.remove_photo_action.triggered.connect(self.delete_photo)
@@ -280,6 +288,9 @@ class AccountView(QFrame):
         self._values["email"].setText(format_email(user))
         self._values["email"].setToolTip("Only an administrator can change your email address.")
         self._values["role"].setText("Administrator" if user.is_admin else "User")
+        self._values["plan"].setText(user.plan_text)
+        self.pro_button.setVisible(not user.is_admin)
+        self.pro_button.setText("Renew Pro…" if user.pro_expires_at is not None else "Get Pro…")
         self._values["provider"].setText(format_provider(user))
         self._values["created"].setText(format_date(user.created_at))
         self._values["last_login"].setText(format_date(user.last_login_at))
@@ -410,6 +421,16 @@ class AccountView(QFrame):
         self.banner.show_success(message)
         self.user_changed.emit(user)
 
+    # ------------------------------------------------------------- GEE-Assist Pro
+    def open_pro(self) -> None:
+        """How to pay for Pro, and the form to send the transaction ID for review."""
+        from frontend.views.pro_dialog import ProDialog  # late: it uses this module's format_date
+
+        dialog = ProDialog(self._facade, self)
+        dialog.pro_changed.connect(self._on_reloaded)
+        dialog.session_expired.connect(self.session_expired)
+        dialog.exec()
+
     # ------------------------------------------------------------- refresh
     def reload(self) -> None:
         """Fetch the details again from the server."""
@@ -437,7 +458,7 @@ class SignupDetailsDialog(QDialog):
         self.setStyleSheet(f"QDialog {{ background: {theme.WHITE}; }}")
 
         title = QLabel("Sign-up details")
-        title.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 16pt; color: {theme.INK};")
+        title.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 16.2pt; color: {theme.INK};")
         self.values: dict[str, QLabel] = {}
         grid = QGridLayout()
         grid.setHorizontalSpacing(24)

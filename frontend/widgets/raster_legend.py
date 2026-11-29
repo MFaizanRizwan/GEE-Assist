@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -15,6 +17,12 @@ RGB_CHANNELS = (("Red", "#E0453A"), ("Green", "#3DAA5C"), ("Blue", "#3A7BE0"))
 def format_value(value: float | None) -> str:
     """A band or index value, as briefly as it reads well (e.g. 0.42, 1530, 4.5e-05)."""
     if value is None:
+        return "no data"
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return "no data"
+    if not math.isfinite(value):  # NaN / inf: no-data pixel (e.g. outside the DEM's coverage)
         return "no data"
     magnitude = abs(value)
     if magnitude >= 1000 or value == int(value):
@@ -70,7 +78,9 @@ class RasterLegend(QWidget):
         layout.addWidget(self.title)
         layout.addLayout(self._body)
 
-    def set_legend(self, legend: LegendDTO) -> None:
+    def set_legend(self, legend: LegendDTO, meaning: tuple[str, str] | None = None) -> None:
+        """Show ``legend``; for a colour scale, ``meaning`` says what its low and high ends
+        are (e.g. "Bare ground / water", "Dense, healthy vegetation")."""
         self.legend = legend
         self.title.setText(legend.title)
         self._clear()
@@ -83,6 +93,18 @@ class RasterLegend(QWidget):
             ends.addWidget(low)
             ends.addWidget(high)
             self._body.addLayout(ends)
+            if meaning and legend.colours:
+                grid = QGridLayout()
+                grid.setHorizontalSpacing(8)
+                grid.setVerticalSpacing(4)
+                for row, (colour, text) in enumerate(((legend.colours[-1], f"High: {meaning[1]}"),
+                                                      (legend.colours[0], f"Low: {meaning[0]}"))):
+                    label = QLabel(text)
+                    label.setWordWrap(True)
+                    grid.addWidget(_swatch(colour), row, 0)
+                    grid.addWidget(label, row, 1)
+                grid.setColumnStretch(1, 1)
+                self._body.addLayout(grid)
         else:
             if legend.kind == "classes":
                 rows = list(zip(legend.labels, legend.colours))

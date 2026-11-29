@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QCloseEvent, QDesktopServices, QMouseEvent
+from PyQt6.QtGui import QAction, QCloseEvent, QDesktopServices, QIcon, QKeySequence, QMouseEvent, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -45,7 +46,7 @@ from backend.dto.project_dto import ProjectDTO
 from backend.dto.user_dto import UserDTO
 from backend.dto.version_dto import AppVersionDTO
 from backend.exceptions import GeeAssistError
-from frontend import appearance, layout_mode, theme
+from frontend import appearance, assets, fieldbook, layout_mode, palette, theme, theming
 from frontend.project_paths import current_project, downloads_folder
 from frontend.views.account_view import AccountView, Avatar, SignupDetailsDialog
 from frontend.views.project_dialogs import ProjectActions
@@ -62,6 +63,11 @@ from frontend.views.dashboard_view import DashboardView
 from frontend.views.download_view import DownloadView
 from frontend.views.main_window import MainWindow
 from frontend.views.raster_viewer_view import RasterViewerView
+from frontend.views.vector_map_view import VectorMapView
+from frontend.views.dem_view import DemView
+from frontend.views.idw_view import IdwView
+from frontend.views.prediction_view import PredictionView
+from frontend.views.data_catalog_view import DataCatalogView
 from frontend.gkonsol.form_port import WidgetForm
 from frontend.gkonsol.help import REFERENCE_FILE
 from frontend.gkonsol.history import GkonsolStore, History
@@ -70,13 +76,33 @@ from frontend.gkonsol.ports import MemoryForm
 from frontend.views.user_admin_view import UserAdminDialog
 from frontend.widgets.menu_bar import AppMenuBar
 from frontend.widgets.side_bar import COLLAPSED_WIDTH, EXPANDED_WIDTH, LOGO_SIZE, SideBar
-from frontend.widgets.side_icons import AnalysisIcon, DownloadIcon, ExplainIcon, TerminalIcon, WritingIcon
+from frontend.widgets.side_icons import (
+    AnalysisIcon,
+    CatalogIcon,
+    DownloadIcon,
+    ExplainIcon,
+    InterpolateIcon,
+    PredictIcon,
+    TerminalIcon,
+    TerrainIcon,
+    VectorIcon,
+    WritingIcon,
+)
 from frontend.views.result_picker_dialog import choose_result
 
-PAGE_BACKGROUND = (
-    "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-    f"stop:0 {theme.PAGE_GRADIENT_TOP}, stop:0.6 {theme.PAGE_GRADIENT_MIDDLE}, stop:1 {theme.PAGE_GRADIENT_BOTTOM})"
-)
+def _pages_background_css() -> str:
+    """The pages' ground: Layout 3 rules it like a field book on an 8px module."""
+    if fieldbook.active():
+        return (f"#HomePages, #DashboardPage {{ background-color: {palette.ACTIVE['PAGE_BG']}; "
+                f"background-image: url({fieldbook.grid_tile()}); background-repeat: repeat-xy; }}")
+    return f"#HomePages, #DashboardPage {{ background: {_page_background()}; }}"
+
+
+def _page_background() -> str:
+    return (
+        "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+        f"stop:0 {theme.PAGE_GRADIENT_TOP}, stop:0.6 {theme.PAGE_GRADIENT_MIDDLE}, stop:1 {theme.PAGE_GRADIENT_BOTTOM})"
+    )
 
 # Why the feedback modal is shown (its first line).
 AFTER_EXPLANATION = "Your AI explanation is ready. Was it useful?"
@@ -126,14 +152,16 @@ class ProfileButton(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("ProfileButton")
-        self.setStyleSheet(
-            f"#ProfileButton {{ border-radius: 8px; }} #ProfileButton:hover {{ background: {theme.FOAM}; }}"
-        )
+        theming.styled(self, lambda: (
+            f"#ProfileButton {{ border-radius: 8px; }} #ProfileButton:hover {{ background: "
+            f"{fieldbook.cover_raised() if fieldbook.active() else theme.FOAM}; }}"
+        ))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Your account")
         self.avatar = Avatar(38)
         self.name = QLabel()
-        self.name.setStyleSheet(f"color: {theme.INK}; font-weight: 600;")
+        theming.styled(self.name, lambda: (
+            f"color: {fieldbook.cover_text() if fieldbook.active() else theme.INK}; font-weight: 600;"))
         self.role = QLabel(objectName="Muted")
         for label in (self.name, self.role):  # clipped, not holding the bar open, while it slides
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -154,7 +182,7 @@ class ProfileButton(QFrame):
     def set_user(self, user: UserDTO, photo: bytes | None = None) -> None:
         self.avatar.set_user(user, photo)
         self.name.setText(user.full_name)
-        self.role.setText("Administrator" if user.is_admin else "User")
+        self.role.setText("Administrator · Pro" if user.is_admin else ("User · Pro" if user.has_pro else "User"))
 
     def set_compact(self, compact: bool) -> None:
         self.details.setVisible(not compact)
@@ -198,9 +226,8 @@ class TerminalApp:
     def set_full_screen(self, on: bool) -> None:
         self._window.set_full_screen(on)
 
-    def restart_with_theme(self, theme_name: str) -> None:
-        appearance.save_theme(theme_name)  # the terminal has asked already
-        restart_app()
+    def switch_theme(self, theme_name: str) -> None:
+        self._window.change_theme(theme_name)  # live, like View → Theme
 
     def open_path(self, path: str) -> bool:
         return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
@@ -230,11 +257,23 @@ class HomeWindow(QMainWindow):
         self.menu_bar = AppMenuBar(self)
         self.setMenuBar(self.menu_bar)
 
-        self.side_bar = SideBar(round_logo(LOGO_SIZE, self.devicePixelRatioF()))
+        # Layout 3 is a power workspace: its index stays open.
+        self.side_bar = SideBar(round_logo(LOGO_SIZE, self.devicePixelRatioF()), expanded=fieldbook.active())
         self.query_input_button = self.side_bar.add_button("Query Input", "Q", icon=WritingIcon())
         self.downloads_button = self.side_bar.add_button("Downloads", "D", icon=DownloadIcon())
         self.analysis_button = self.side_bar.add_button("Analysis", "A", icon=AnalysisIcon())
         self.analysis_button.setToolTip("Analysis: run vegetation, water, burn, ... analyses on a dataset (Ctrl+5)")
+        self.vector_button = self.side_bar.add_button("Vector Maps", "V", icon=VectorIcon())
+        self.vector_button.setToolTip("Vector Maps: open a shapefile (.shp) and explore its features (Ctrl+8)")
+        self.dem_button = self.side_bar.add_button("Elevation (DEM)", "E", icon=TerrainIcon())
+        self.dem_button.setToolTip("Digital Elevation Model: hillshade, slope, aspect and contours from a DEM (Ctrl+9)")
+        self.idw_button = self.side_bar.add_button("IDW Interpolation", "I", icon=InterpolateIcon())
+        self.idw_button.setToolTip("IDW: interpolate the values of a point shapefile or CSV into a surface (Ctrl+0)")
+        self.prediction_button = self.side_bar.add_button("Prediction (ML)", "P", icon=PredictIcon())
+        self.prediction_button.setToolTip("Prediction (ML): forecast values, future land cover, classify or find "
+                                          "anomalies from past and present images (Ctrl+Shift+P)")
+        self.catalog_button = self.side_bar.add_button("Data Catalog", "C", icon=CatalogIcon())
+        self.catalog_button.setToolTip("Data Catalog: download boundaries, basemaps and OSM data (Ctrl+Shift+D)")
         self.explain_button = self.side_bar.add_button("AI Explanation", "AI", icon=ExplainIcon())
         self.explain_button.setToolTip("AI Explanation: choose an analysis result of the open project and "
                                        "let Gemini explain it")
@@ -248,7 +287,7 @@ class HomeWindow(QMainWindow):
 
         # ---- account menu
         self.account_menu = QMenu(self)
-        self.account_menu.setStyleSheet(theme.MENU_STYLE)
+        theming.styled(self.account_menu, lambda: theme.MENU_STYLE)
         self.manage_account_action = QAction("Manage account", self)
         self.manage_account_action.setToolTip("Edit your details, change your password or profile photo")
         self.signup_details_action = QAction("Sign-up details", self)
@@ -268,6 +307,11 @@ class HomeWindow(QMainWindow):
         self.downloads = DownloadView(facade)
         self.viewer = RasterViewerView(facade)
         self.analysis = AnalysisView(facade)
+        self.vector_maps = VectorMapView(facade)
+        self.dem = DemView(facade)
+        self.idw = IdwView(facade)
+        self.prediction = PredictionView(facade)
+        self.data_catalog = DataCatalogView(facade)
         self.explanation = ExplanationView(facade)
         self.reports = ReportsView(facade)
         self.analysis_table = AnalysisTableView(facade)
@@ -275,7 +319,7 @@ class HomeWindow(QMainWindow):
         self.account = AccountView(facade)
         # The account card uses the page's width (up to its maximum) and scrolls in a short window.
         account_content = QFrame(objectName="HomeContent")
-        account_content.setStyleSheet(f"#HomeContent {{ background: {PAGE_BACKGROUND}; }}")
+        theming.styled(account_content, lambda: f"#HomeContent {{ background: {_page_background()}; }}")
         page_layout = QVBoxLayout(account_content)
         page_layout.setContentsMargins(36, 32, 36, 32)
         row = QHBoxLayout()
@@ -291,7 +335,7 @@ class HomeWindow(QMainWindow):
         account_page.setWidget(account_content)
 
         self.pages = QStackedWidget(objectName="HomePages")
-        self.pages.setStyleSheet(f"#HomePages, #DashboardPage {{ background: {PAGE_BACKGROUND}; }}")
+        theming.styled(self.pages, _pages_background_css)
         self.dashboard.setObjectName("DashboardPage")
         self.pages.addWidget(self.dashboard)
         self.pages.addWidget(self.query_input)
@@ -299,6 +343,11 @@ class HomeWindow(QMainWindow):
         self.pages.addWidget(account_page)
         self.pages.addWidget(self.viewer)
         self.pages.addWidget(self.analysis)
+        self.pages.addWidget(self.vector_maps)
+        self.pages.addWidget(self.dem)
+        self.pages.addWidget(self.idw)
+        self.pages.addWidget(self.prediction)
+        self.pages.addWidget(self.data_catalog)
         self.pages.addWidget(self.explanation)
         self.pages.addWidget(self.reports)
         self.pages.addWidget(self.analysis_table)
@@ -308,13 +357,19 @@ class HomeWindow(QMainWindow):
             self.query_input: self.query_input_button,
             self.downloads: self.downloads_button,
             self.analysis: self.analysis_button,
+            self.vector_maps: self.vector_button,
+            self.dem: self.dem_button,
+            self.idw: self.idw_button,
+            self.prediction: self.prediction_button,
+            self.data_catalog: self.catalog_button,
             self.explanation: self.explain_button,
         }
 
         # ---- terminal (gkonsol) under the pages
         store = GkonsolStore()
         self.terminal = GkonsolPanel()
-        self.terminal_area = TerminalArea(self.pages, self.terminal, store)
+        pages_host = self._fieldbook_pages_host() if fieldbook.active() else self.pages
+        self.terminal_area = TerminalArea(pages_host, self.terminal, store)
         form_view = getattr(self.query_input, "form_view", None)
         form = WidgetForm(form_view) if form_view is not None else MemoryForm(facade)
         self.terminal.start(facade, TerminalApp(self), form, self.terminal_area, History(store))
@@ -341,6 +396,13 @@ class HomeWindow(QMainWindow):
         self.query_input_button.clicked.connect(self.show_query_input)
         self.downloads_button.clicked.connect(self.show_downloads)
         self.analysis_button.clicked.connect(self.show_analysis)
+        self.vector_button.clicked.connect(self.show_vector_maps)
+        self.dem_button.clicked.connect(self.show_dem)
+        self.idw_button.clicked.connect(self.show_idw)
+        self.prediction_button.clicked.connect(self.show_prediction)
+        self.prediction.show_on_map_requested.connect(self.show_on_map)
+        self.catalog_button.clicked.connect(self.show_data_catalog)
+        self.data_catalog.open_requested.connect(self.open_downloaded_dataset)
         self.explain_button.clicked.connect(self.explain_saved_result)
         self.result_chooser = choose_result  # (results, project name, parent) -> result or None; tests replace it
         self.terminal_button.clicked.connect(self.toggle_terminal)
@@ -366,14 +428,94 @@ class HomeWindow(QMainWindow):
         self._connect_menu_bar()
         self._admin_dialog: UserAdminDialog | None = None
         self._was_maximized = False  # before going full screen
+        self.full_map = None         # the full-screen "Show on map" window, while open
         self.set_user(user)
         self._project_shown: str | None = "none yet"
         self.refresh_projects()
+        if fieldbook.active():
+            self._assemble_fieldbook_shell()
         self.show_dashboard()
         # A new copy of the app: ask for the Earth Engine project and Gemini key once the window is up.
         self.later(0, self.check_first_run)
         # Check if a new version of the app is available (runs in background off UI thread)
         self.later(500, self.check_for_updates)
+
+    def _assemble_fieldbook_shell(self) -> None:
+        """Layout 3: the side bar becomes the field book's index. Pages are grouped by division and
+        each shows its real keyboard shortcut in the icon's place; the run log starts open."""
+        bar = self.side_bar
+        self.dashboard_button = bar.add_button("Dashboard", "H")
+        self.dashboard_button.setToolTip("Dashboard: the open project, its results and recent projects (Ctrl+1)")
+        self.reports_button = bar.add_button("Reports", "R")
+        self.reports_button.setToolTip("Reports: the PDF reports of this project (Ctrl+7)")
+        self.dashboard_button.clicked.connect(self.show_dashboard)
+        self.reports_button.clicked.connect(lambda: self.show_reports())
+        self.page_buttons[self.dashboard] = self.dashboard_button
+        self.page_buttons[self.reports] = self.reports_button
+        QShortcut(QKeySequence("Ctrl+Shift+E"), self, activated=self.explain_saved_result)
+        self.explain_button.setToolTip(self.explain_button.toolTip() + " (Ctrl+Shift+E)")
+        # The index runs in the order of the pages: Alt+1 ... Alt+0 (the Ctrl shortcuts keep working).
+        indexed = (self.dashboard_button, self.query_input_button, self.downloads_button, self.catalog_button,
+                   self.analysis_button, self.vector_button, self.dem_button, self.idw_button,
+                   self.explain_button, self.reports_button)
+        for position, button in enumerate(indexed, start=1):
+            key = str(position % 10)
+            button.set_index(key)
+            QShortcut(QKeySequence(f"Alt+{key}"), self, activated=button.click)
+            button.setToolTip(f"{button.toolTip()}  (Alt+{key})")
+        for button in (self.terminal_button, self.manage_users):
+            button.set_index("")  # tools, not pages: aligned with the pages, with no index
+        self.prediction_button.set_index("P")   # Alt+1..0 are taken: its own key, Ctrl+Shift+P
+        bar.arrange([
+            ("division", "work", "Work"), self.dashboard_button, self.query_input_button,
+            self.downloads_button, self.catalog_button,
+            ("division", "analyse", "Analyse"), self.analysis_button, self.vector_button,
+            self.dem_button, self.idw_button, self.prediction_button,
+            ("division", "explain", "Explain"), self.explain_button,
+            ("division", "report", "Report"), self.reports_button,
+            ("division", "tools", "Tools"), self.terminal_button, self.manage_users,
+        ])
+        self.set_terminal_visible(True)  # the run log is part of the power workspace
+
+    def _fieldbook_pages_host(self) -> QWidget:
+        """Layout 3: the pages under a strip of division tabs (Work, Analyse, Explain, Report), the
+        current division filled in its hue. A tab opens its division's first page."""
+        host = QWidget(objectName="FieldPagesHost")
+        strip = QFrame(objectName="DivisionStrip")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(24, 10, 24, 8)
+        row.setSpacing(6)
+        targets = {"work": self.show_dashboard, "analyse": self.show_analysis,
+                   "explain": self.explain_saved_result, "report": lambda: self.show_reports()}
+        self.division_tabs: dict[str, QPushButton] = {}
+        for key, label in (("work", "Work"), ("analyse", "Analyse"), ("explain", "Explain"), ("report", "Report")):
+            tab = QPushButton(label, objectName="DivisionTab")
+            tab.setCheckable(True)
+            tab.setProperty("division", key)
+            tab.setCursor(Qt.CursorShape.PointingHandCursor)
+            tab.clicked.connect(lambda _=False, go=targets[key]: (go(), self._mark_division()))
+            row.addWidget(tab)
+            self.division_tabs[key] = tab
+        row.addStretch(1)
+        theming.styled(strip, fieldbook.division_strip_css)
+        layout = QVBoxLayout(host)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(strip)
+        layout.addWidget(self.pages, 1)
+        self.pages.currentChanged.connect(self._mark_division)
+        self._mark_division()  # the page already shown (no change signal for it)
+        return host
+
+    def _mark_division(self, *_args) -> None:
+        divisions = {self.dashboard: "work", self.query_input: "work", self.downloads: "work",
+                     self.data_catalog: "work", self.analysis: "analyse", self.viewer: "analyse",
+                     self.vector_maps: "analyse", self.dem: "analyse", self.idw: "analyse",
+                     self.prediction: "analyse",
+                     self.analysis_table: "analyse", self.explanation: "explain", self.reports: "report"}
+        current = divisions.get(self.pages.currentWidget())
+        for key, tab in self.division_tabs.items():
+            tab.setChecked(key == current)
 
     def later(self, msec: int, action) -> None:
         """Run ``action`` after ``msec`` ms, unless the window has been deleted by then (e.g. the user
@@ -384,10 +526,25 @@ class HomeWindow(QMainWindow):
         run_task(self, self._facade.check_app_version, on_success=self._on_version_checked)
 
     def _on_version_checked(self, info: AppVersionDTO | None) -> None:
-        if info is not None and info.update_available:
+        from backend.business.update import is_newer
+        from backend.config.version import APP_VERSION
+
+        # The server compares too; checking here as well means a release whose number was never
+        # raised cannot ask its own users to "update" to the version they already have.
+        if info is not None and info.update_available and is_newer(info.latest_version, APP_VERSION):
             self.menu_bar.set_update_info(info)
+            if info.force_update:
+                self.open_update_dialog(info)   # required: ask straight away
         else:
             self.menu_bar.clear_update_info()
+
+    def open_update_dialog(self, info: AppVersionDTO):
+        from frontend.views.update_dialog import UpdateDialog
+
+        dialog = UpdateDialog(info, self._facade, parent=self)
+        self.update_dialog = dialog
+        dialog.open()
+        return dialog
 
     # ------------------------------------------------------------- app settings
     def check_first_run(self) -> None:
@@ -480,6 +637,38 @@ class HomeWindow(QMainWindow):
             self.analysis.refresh_datasets()  # a download may have finished since (the first visit loads anyway)
         self._show_page(self.analysis)
 
+    def show_vector_maps(self) -> None:
+        """The Vector Maps page: open and explore shapefiles. No project needed (works on any file)."""
+        self._show_page(self.vector_maps)
+
+    def show_dem(self) -> None:
+        """The Digital Elevation Model page: derive terrain surfaces from a DEM. No project needed."""
+        self._show_page(self.dem)
+
+    def show_prediction(self) -> None:
+        """The Prediction (ML) page: learn from past and present images and predict. No project needed."""
+        self._show_page(self.prediction)
+
+    def show_idw(self) -> None:
+        """The IDW Interpolation page: interpolate point data into a surface. No project needed."""
+        self._show_page(self.idw)
+
+    def show_data_catalog(self) -> None:
+        """The Data Catalog page: download geodata from providers. No project needed."""
+        self._show_page(self.data_catalog)
+
+    def open_downloaded_dataset(self, path: str, open_in: str) -> None:
+        """Open a dataset downloaded from the Data Catalog in the page it belongs to."""
+        if open_in == "dem":
+            self.dem.load(path)
+            self.show_dem()
+        elif open_in == "idw":
+            self.idw.load(path)
+            self.show_idw()
+        else:
+            self.vector_maps.load(path)
+            self.show_vector_maps()
+
     def show_reports(self, explanation_path: str = "") -> None:
         """The Reports page; given a saved explanation, its PDF report is created there at once."""
         self._show_page(self.reports)
@@ -554,14 +743,21 @@ class HomeWindow(QMainWindow):
         if path:
             self.show_viewer(path)
 
-    def show_on_map(self, png: bytes, bounds: tuple, title: str) -> None:
-        """Lay a viewer picture over the Query Input map and go there."""
-        form_view = getattr(self.query_input, "form_view", None)
-        map_widget = getattr(form_view, "map_widget", None)
-        if map_widget is None:
-            return
-        map_widget.show_image(png, bounds, title)
-        self.show_query_input()
+    def show_on_map(self, png: bytes, bounds: tuple, title: str, extras=None) -> None:
+        """Lay a picture (an analysis result, or a GeoTIFF's view) over the world map, full
+        screen, with its legend, opacity and the value under the pointer. The page it came
+        from stays as it was underneath (it used to switch to the Query Input form's map)."""
+        from frontend.views.full_map_window import FullMapWindow  # late: loads the web map
+
+        if self.full_map is not None:
+            self.full_map.close()
+        window = FullMapWindow(png, bounds, title, extras)
+        window.destroyed.connect(self._full_map_closed)
+        self.full_map = window
+        window.showFullScreen()
+
+    def _full_map_closed(self, *_args) -> None:
+        self.full_map = None
 
     def show_viewer(self, path: str) -> None:
         """Show the GeoTIFF at ``path`` on the Viewer page."""
@@ -585,18 +781,20 @@ class HomeWindow(QMainWindow):
         self.menu_bar.full_screen.setChecked(on)
 
     def change_theme(self, name: str) -> None:
-        """Save the theme and restart, as it is applied when the app starts."""
-        answer = QMessageBox.question(
-            self, "Change theme",
-            f"GEE-Assist restarts to use the {appearance.THEMES[name]} theme. A running download "
-            "is paused and can be resumed afterwards.\n\nRestart now?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            self.menu_bar.show_current_theme()
-            return
-        appearance.save_theme(name)
-        restart_app()
+        """Switch the theme live — no restart. Every styled widget re-themes itself."""
+        theming.set_theme(name)   # swaps the palette, rebuilds the stylesheets, re-applies app-wide, saves
+        self._refresh_theme_icons()
+        self.menu_bar.show_current_theme()
+
+    def _refresh_theme_icons(self) -> None:
+        """Swap the per-theme app / taskbar / side-bar logo after a live theme change."""
+        icon = QIcon(str(assets.app_icon(palette.THEME)))
+        self.setWindowIcon(icon)
+        app = QApplication.instance()
+        if app is not None:
+            app.setWindowIcon(icon)
+        if hasattr(self.side_bar, "refresh_logo"):
+            self.side_bar.refresh_logo()
 
     def change_layout(self, name: str) -> None:
         """Save the chosen layout and restart, as it is applied while the window is built."""
@@ -690,6 +888,12 @@ class HomeWindow(QMainWindow):
         bar.view_downloads.triggered.connect(self.show_downloads)
         bar.view_account.triggered.connect(self.show_account)
         bar.view_analysis.triggered.connect(self.show_analysis)
+        bar.view_vector_maps.triggered.connect(self.show_vector_maps)
+        bar.view_dem.triggered.connect(self.show_dem)
+        bar.view_idw.triggered.connect(self.show_idw)
+        bar.view_prediction.triggered.connect(self.show_prediction)
+        bar.update_requested.connect(self.open_update_dialog)
+        bar.view_data_catalog.triggered.connect(self.show_data_catalog)
         bar.view_reports.triggered.connect(lambda: self.show_reports())
         bar.view_analysis_table.triggered.connect(self.show_analysis_table)
         bar.toggle_side_bar.setChecked(self.side_bar.is_pinned())  # "Side bar": keep it open

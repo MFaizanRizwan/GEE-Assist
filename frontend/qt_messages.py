@@ -33,7 +33,7 @@ def install_message_filter() -> None:
             return
         if _previous is not None:
             _previous(kind, context, message)
-        else:
+        elif sys.stderr is not None:   # None in the installed app: it has no console
             sys.stderr.write(message + "\n")
 
     _installed = handler

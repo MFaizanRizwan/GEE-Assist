@@ -9,12 +9,18 @@ Analyses use the same array code on either device (``backend.xp`` is NumPy or Cu
 The GPU is used when there is a dedicated NVIDIA card, CuPy is installed and CUDA
 answers; otherwise the CPU, and ``ComputeDeviceDTO.reason`` says why (e.g. how to
 install CuPy). AMD and Intel cards cannot run CuPy on Windows, so they use the CPU.
+
+The installed app carries CuPy and the two CUDA parts it needs (the runtime and NVRTC, which
+compiles the analyses' maths for the card) in its own ``cuda`` folder, laid out like a CUDA
+toolkit (``bin``, ``include``); ``CUDA_PATH`` is pointed there before CuPy loads. The user's
+PC only needs the NVIDIA driver.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -24,6 +30,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from backend.config.paths import BUNDLE_ROOT, FROZEN
 from backend.dto.analysis_dto import (
     GPU_DEDICATED,
     GPU_INTEGRATED,
@@ -118,7 +125,26 @@ def classify(name: str, vendor_hint: str = "", memory_bytes: int = 0) -> GpuDTO:
 
 
 # ----------------------------------------------------------------------------- the backend
+BUNDLED_CUDA = BUNDLE_ROOT / "cuda"     # the installed app's CUDA runtime + NVRTC (see GEE-Assist.spec)
+_dll_directories: list = []             # kept open: Windows forgets a DLL folder when its handle closes
+
+
+def use_bundled_cuda() -> bool:
+    """In the installed app, make CuPy use the CUDA parts shipped with it (not a CUDA toolkit
+    of another version that may be on the PC). Returns whether they are there."""
+    bin_dir = BUNDLED_CUDA / "bin"
+    if not FROZEN or not bin_dir.is_dir():
+        return False
+    os.environ["CUDA_PATH"] = str(BUNDLED_CUDA)
+    if str(bin_dir) not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+    if hasattr(os, "add_dll_directory") and not _dll_directories:
+        _dll_directories.append(os.add_dll_directory(str(bin_dir)))
+    return True
+
+
 def _load_cupy():
+    use_bundled_cuda()
     import cupy  # optional dependency: only on computers with an NVIDIA GPU
 
     if cupy.cuda.runtime.getDeviceCount() < 1:
@@ -184,14 +210,28 @@ def select_backend(
     try:
         cupy = load_cupy()
     except ImportError:
+        if FROZEN:   # the installed app ships CuPy: a damaged installation
+            return cpu_backend(gpus, f"{nvidia[0].name} found, but this installation's GPU support is missing. "
+                                     "Reinstall GEE-Assist to use the GPU.")
         return cpu_backend(gpus, f"{nvidia[0].name} found, but CuPy is not installed. To use it, run: "
                                  f"{CUPY_HINT}")
     except Exception as exc:  # noqa: BLE001 - a broken driver or CUDA install: the CPU still works
         logger.warning("CuPy is installed but CUDA failed: %s", exc)
-        return cpu_backend(gpus, f"{nvidia[0].name} found, but CUDA did not start ({exc}). Update the NVIDIA "
-                                 "driver or reinstall CuPy.")
+        return cpu_backend(gpus, cuda_failure_reason(nvidia[0].name, exc))
     return ComputeBackend(cupy, ComputeDeviceDTO("cupy", nvidia[0].name, gpus,
                                                  f"Analyses run on {nvidia[0].name} with CuPy."))
+
+
+def cuda_failure_reason(card: str, exc: Exception) -> str:
+    """Why CUDA did not start, in words the user can act on."""
+    text = str(exc)
+    if "InsufficientDriver" in text or "driver version is insufficient" in text.lower():
+        return (f"{card} found, but its NVIDIA driver is too old for GPU computing (CUDA 12). Update the driver "
+                "(GeForce Experience, or nvidia.com/drivers), then restart GEE-Assist.")
+    if "NoDevice" in text or "no CUDA-capable device" in text:
+        return f"{card} found, but CUDA sees no usable GPU. Update the NVIDIA driver, then restart GEE-Assist."
+    fix = "Update the NVIDIA driver." if FROZEN else "Update the NVIDIA driver or reinstall CuPy."
+    return f"{card} found, but CUDA did not start ({text}). {fix}"
 
 
 @lru_cache(maxsize=1)

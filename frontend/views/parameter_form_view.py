@@ -47,9 +47,9 @@ from backend.config import (
 )
 from backend.dto import FormDTO, PlaceDTO, ValidationDTO
 from backend.config.limits import MAX_QUERY_LENGTH
-from backend.exceptions import GeeAssistError
+from backend.exceptions import GeeAssistError, ProRequiredError
 from frontend import form_theme as theme
-from frontend import layout_mode, palette
+from frontend import layout_mode, palette, theming
 from frontend.aoi_geometry import (
     bbox_of,
     estimate_download,
@@ -126,6 +126,13 @@ REQUIRED_FIELDS = (
 )
 # Modern layout: the tab each field is on (Area, Data, Time, Output).
 TAB_NAMES = ("Area", "Data", "Time", "Output")
+# Studio layout: the heading and one-line hint shown above each section's fields.
+STUDIO_STEPS = (
+    ("Area of interest", "Pick a place, draw a shape or import a boundary to analyse."),
+    ("Dataset & bands", "Choose the satellite collection, bands and how scenes combine."),
+    ("Time range", "Images acquired between these dates are used."),
+    ("Output", "The projection, and where the GeoTIFF is saved."),
+)
 FIELD_TABS = {"aoi": 0, "dataset": 1, "bands": 1, "scale": 1, "max_cloud_cover": 1, "composite": 1,
               "dates": 2, "crs": 3, "output_dir": 3}
 FIELD_ORDER = ("aoi", "dataset", "bands", "scale", "max_cloud_cover", "composite", "dates", "crs", "output_dir")
@@ -135,8 +142,15 @@ MODERN_PANEL_WIDTH = 440
 MODERN_PANEL_MIN_WIDTH = 340
 SHORT_PAGE = 600        # below this height the modern panel header drops its subtitle
 NARROW_PAGE = 900       # below this width the classical Time and Output cards stack
-_NEEDED = "#F5B83D" if layout_mode.is_modern() or palette.IS_DARK else "#B7791F"   # amber: still to fill
-_DONE = theme.M_ACCENT if layout_mode.is_modern() else theme.SUCCESS
+def _needed() -> str:
+    """The "still to fill" colour: amber, or a three-colour theme's accent (it keeps to three colours)."""
+    if palette.THEME in palette.THREE_COLOUR_THEMES:
+        return palette.ACTIVE["LEAF"]
+    return "#F5B83D" if layout_mode.is_modern() or palette.IS_DARK else "#B7791F"
+
+
+def _done() -> str:
+    return theme.M_ACCENT if layout_mode.is_modern() else theme.SUCCESS
 
 
 class ParameterFormView(QWidget):
@@ -153,6 +167,7 @@ class ParameterFormView(QWidget):
         self._imported_name: str = ""
         self._drawn_aoi: str = ""  # GeoJSON of the rectangle / circle / polygon on the map
         self._drawn_name: str = ""
+        self._bbox_snapshot: tuple[float, float, float, float] | None = None  # spins' value, to tell real edits apart
         self._places: list[PlaceDTO] = []  # matches of the last place search
         self._place_search_id = 0          # ignores answers to searches that were superseded
         self._error_labels: dict[str, QLabel] = {}
@@ -161,7 +176,22 @@ class ParameterFormView(QWidget):
         self.setObjectName("ParameterForm")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._modern = layout_mode.is_modern()
-        self.setStyleSheet(theme.FORM_STYLESHEET + (theme.MODERN_FORM_STYLESHEET if self._modern else ""))
+        self._studio = layout_mode.is_studio()
+        # Both the modern and studio layouts group the parameters into tabbed/stacked "pages"
+        # (vs. the classical scrolling cards), so the field builders share that branch.
+        self._paneled = self._modern or self._studio
+
+        def _build_stylesheet() -> str:
+            if self._modern:
+                extra = theme.MODERN_FORM_STYLESHEET
+            elif self._studio:
+                extra = theme.STUDIO_FORM_STYLESHEET
+            else:
+                extra = ""
+            return theme.FORM_STYLESHEET + extra
+
+        theming.styled(self, _build_stylesheet)  # re-themes live on a theme change
+        theming.on_theme_changed(self._update_required)  # its "Still needed" line is coloured rich text
 
         # ---- action widgets, shared by both layouts
         self.estimate_label = hint_label()  # download size; placed by whichever layout is built
@@ -187,6 +217,8 @@ class ParameterFormView(QWidget):
         # or the modern map-first panel with the parameters grouped under tabs.
         if self._modern:
             self._assemble_modern()
+        elif self._studio:
+            self._assemble_studio()
         else:
             self._assemble_classic()
 
@@ -494,6 +526,138 @@ class ParameterFormView(QWidget):
         root.addWidget(map_panel, 1)
         root.addWidget(panel, 0)
 
+    # ------------------------------------------------------------- assembly (studio)
+    def _studio_nav_button(self, text: str, index: int) -> QPushButton:
+        button = QPushButton(text)
+        button.setObjectName("StudioNav")
+        button.setCheckable(True)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(lambda: self._show_studio_step(index))
+        self._modern_tabs.addButton(button, index)
+        self._modern_tab_buttons.append(button)
+        return button
+
+    def _set_studio_step_text(self, index: int) -> None:
+        title, hint = STUDIO_STEPS[index]
+        self._studio_step_title.setText(title)
+        self._studio_step_hint.setText(hint)
+
+    def _show_studio_step(self, index: int) -> None:
+        self._modern_stack.setCurrentIndex(index)
+        self._set_studio_step_text(index)
+
+    def _assemble_studio(self) -> None:
+        """A left nav rail of sections, the chosen section's card in the centre and a
+        persistent map-preview card on the right, over the theme's light workspace."""
+        # Build the same section pages the modern layout uses (the map is pulled out below).
+        dataset_card = self._build_dataset_group()
+        aoi_card = self._build_aoi_group()
+        time_card = self._build_time_group()
+        output_card = self._build_output_group()
+
+        self._modern_tabs = QButtonGroup(self)
+        self._modern_tabs.setExclusive(True)
+        self._modern_stack = QStackedWidget()
+        self._modern_stack.addWidget(self._modern_page(aoi_card))      # Area
+        self._modern_stack.addWidget(self._modern_page(dataset_card))  # Data
+        self._modern_stack.addWidget(self._modern_page(time_card))     # Time
+        self._modern_stack.addWidget(self._modern_page(output_card))   # Output
+
+        # ---- left navigation rail
+        rail = QFrame()
+        rail.setObjectName("StudioRail")
+        rail.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        rail.setFixedWidth(196)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(14, 18, 14, 18)
+        rail_layout.setSpacing(6)
+        kicker = QLabel("Analysis setup")
+        kicker.setObjectName("StudioRailKicker")
+        rail_layout.addWidget(kicker)
+        rail_layout.addSpacing(6)
+        for index, name in enumerate(TAB_NAMES):
+            rail_layout.addWidget(self._studio_nav_button(name, index))
+        rail_layout.addStretch(1)
+        self._modern_tabs.button(0).setChecked(True)
+
+        # ---- header (title + live dataset subtitle)
+        header = QLabel("Analysis parameters")
+        header.setObjectName("StudioTitle")
+        self.modern_subtitle = QLabel("GEE-Assist · Query input")
+        self.modern_subtitle.setObjectName("StudioSubtitle")
+        self.modern_subtitle.setWordWrap(True)
+
+        # ---- centre column: the current step's heading + hint over the stacked card
+        self._studio_step_title = QLabel()
+        self._studio_step_title.setObjectName("StudioStepTitle")
+        self._studio_step_hint = QLabel()
+        self._studio_step_hint.setObjectName("FieldHint")
+        self._studio_step_hint.setWordWrap(True)
+        self._set_studio_step_text(0)
+        centre = QVBoxLayout()
+        centre.setContentsMargins(0, 0, 0, 0)
+        centre.setSpacing(4)
+        centre.addWidget(self._studio_step_title)
+        centre.addWidget(self._studio_step_hint)
+        centre.addSpacing(6)
+        centre.addWidget(self._modern_stack, 1)
+
+        # ---- right column: a persistent map preview card
+        self.map_widget.setMinimumHeight(0)
+        self.map_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        map_card = QFrame()
+        map_card.setObjectName("StudioMapCard")
+        map_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        map_card_layout = QVBoxLayout(map_card)
+        map_card_layout.setContentsMargins(14, 12, 14, 14)
+        map_card_layout.setSpacing(8)
+        map_caption = QLabel("Map preview · draw or review the area here")
+        map_caption.setObjectName("StudioMapCaption")
+        map_card_layout.addWidget(map_caption)
+        map_card_layout.addWidget(self.map_widget, 1)
+        self._studio_map_caption = map_caption
+
+        columns = QHBoxLayout()
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(16)
+        columns.addLayout(centre, 4)
+        columns.addWidget(map_card, 5)
+
+        # ---- footer action bar
+        footer = QWidget()
+        footer.setObjectName("StudioFooter")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(24, 12, 24, 12)
+        footer_layout.setSpacing(10)
+        messages = QVBoxLayout()
+        messages.setSpacing(4)
+        messages.addWidget(self.status_banner)
+        messages.addWidget(self.required_label)
+        footer_layout.addLayout(messages, 1)
+        footer_layout.addWidget(self.reset_button)
+        footer_layout.addWidget(self.submit_button)
+
+        main = QVBoxLayout()
+        main.setContentsMargins(24, 20, 24, 0)
+        main.setSpacing(2)
+        main.addWidget(header)
+        main.addWidget(self.modern_subtitle)
+        main.addSpacing(14)
+        main.addLayout(columns, 1)
+
+        body = QVBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addLayout(main, 1)
+        body.addWidget(footer)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(rail, 0)
+        root.addLayout(body, 1)
+
     # ------------------------------------------------------------------ build
     def _error_label(self, key: str, *targets: QWidget) -> QLabel:
         """Red message under a field; ``targets`` get a red border while it is shown."""
@@ -540,7 +704,7 @@ class ParameterFormView(QWidget):
 
         self.bands_combo = CheckComboBox(placeholder="No bands selected")
 
-        if self._modern:
+        if self._paneled:
             return self._modern_data_page()
 
         body.addWidget(labelled(
@@ -611,18 +775,33 @@ class ParameterFormView(QWidget):
         self.place_search_button.setObjectName("SecondaryButton")
         self.place_search_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.place_results_combo = QComboBox()
-        self.place_results_combo.setToolTip("Other places with this name")
-        self.place_results_combo.setMinimumContentsLength(24)
+        self.place_results_combo.setToolTip("Places with this name: the city, its district, its division… "
+                                            "Pick one to use its boundary")
+        # long names ("Faisalabad City Tehsil, Faisalabad District, …") must not widen the form
+        self.place_results_combo.setMinimumContentsLength(10)
         self.place_results_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.place_results_combo.hide()
+        self.place_results_label = QLabel("Use:")
+        self.place_results_label.setObjectName("Muted")
 
+        # the search on one row; the matches (city, district, division…) on their own row below,
+        # so the search box keeps its full width
         self.place_box = QWidget()
-        place_layout = QHBoxLayout(self.place_box)
+        place_layout = QVBoxLayout(self.place_box)
         place_layout.setContentsMargins(0, 0, 0, 0)
-        place_layout.setSpacing(8)
-        place_layout.addWidget(self.place_edit, 3)
-        place_layout.addWidget(self.place_search_button)
-        place_layout.addWidget(self.place_results_combo, 2)
+        place_layout.setSpacing(6)
+        search_row = QHBoxLayout()
+        search_row.setSpacing(8)
+        search_row.addWidget(self.place_edit, 1)
+        search_row.addWidget(self.place_search_button)
+        place_layout.addLayout(search_row)
+        self.place_results_row = QWidget()
+        results_row = QHBoxLayout(self.place_results_row)
+        results_row.setContentsMargins(0, 0, 0, 0)
+        results_row.setSpacing(8)
+        results_row.addWidget(self.place_results_label)
+        results_row.addWidget(self.place_results_combo, 1)
+        place_layout.addWidget(self.place_results_row)
+        self.place_results_row.hide()
 
         self.map_widget = AoiMapWidget()
         self.map_widget.setMinimumHeight(360)
@@ -643,8 +822,8 @@ class ParameterFormView(QWidget):
         coords_layout = QVBoxLayout(self.coords_box)
         coords_layout.setContentsMargins(0, 0, 0, 0)
         coords_layout.setSpacing(6)
-        if self._modern:
-            # Two rows of two: four across does not fit the narrow modern panel.
+        if self._paneled:
+            # Two rows of two: four across does not fit the narrow modern / studio panel.
             coords_layout.addLayout(field_row(
                 labelled("West (min lon)", self.min_lon_spin),
                 labelled("East (max lon)", self.max_lon_spin),
@@ -664,8 +843,8 @@ class ParameterFormView(QWidget):
             "Extent of the drawn shape in WGS84 degrees. Typing values replaces the shape with that rectangle."
         ))
 
-        if self._modern:
-            # The map lives in the left panel; this tab lists the AOI's own vertices instead,
+        if self._paneled:
+            # The map lives in its own panel/card; this tab lists the AOI's own vertices instead,
             # filling the space the map used to take.
             return self._modern_area_page(toggle_row)
 
@@ -688,7 +867,7 @@ class ParameterFormView(QWidget):
         self.start_date_edit = date_edit()
         self.end_date_edit = date_edit()
         self.date_hint_label = hint_label()
-        if self._modern:
+        if self._paneled:
             return self._modern_time_page()
         body.addLayout(field_row(
             labelled("Start date", self.start_date_edit),
@@ -726,7 +905,7 @@ class ParameterFormView(QWidget):
         # never misses, even though the modern layout hides the folder field itself.
         output_error = self._error_label("output_dir", self.output_dir_edit)
 
-        if self._modern:
+        if self._paneled:
             return self._modern_output_page(output_error)
 
         body.addWidget(labelled("Projection (CRS)", self.crs_combo, self._error_label("crs", self.crs_combo)))
@@ -852,6 +1031,9 @@ class ParameterFormView(QWidget):
             spin.blockSignals(True)
             spin.setValue(value)
             spin.blockSignals(False)
+        # Remember what the spins now hold, so a later editingFinished (which also fires just on
+        # focus-out) does not mistake an unchanged box for a typed one and overwrite the AOI.
+        self._bbox_snapshot = self._bbox_values()
 
     def _bbox_values(self) -> tuple[float, float, float, float]:
         lon_a, lat_a, lon_b, lat_b = (s.value() for s in self._bbox_spins)
@@ -903,7 +1085,14 @@ class ParameterFormView(QWidget):
         self._clear_drawn_shape()
 
     def _on_bbox_typed(self) -> None:
-        min_lon, min_lat, max_lon, max_lat = self._bbox_values()
+        bbox = self._bbox_values()
+        # editingFinished also fires when the spins merely lose focus (a click elsewhere on the
+        # page). If the coordinates are unchanged, keep the current AOI — do not replace a searched
+        # or imported boundary (e.g. Lahore's 463-vertex outline) with its 4-corner bounding box.
+        if self._bbox_snapshot is not None and all(abs(a - b) < 1e-9 for a, b in zip(bbox, self._bbox_snapshot)):
+            return
+        self._bbox_snapshot = bbox
+        min_lon, min_lat, max_lon, max_lat = bbox
         if min_lon < max_lon and min_lat < max_lat:
             self._set_drawn_shape(
                 bbox_polygon(min_lon, min_lat, max_lon, max_lat),
@@ -948,11 +1137,14 @@ class ParameterFormView(QWidget):
         self._places = list(places)
         self.place_results_combo.clear()
         for place in self._places:
-            self.place_results_combo.addItem(f"{place.display_name} ({place.kind})")
+            # name and kind first, so a cut-off item still says what it is
+            parents = place.display_name.split(",", 1)[1].strip() if "," in place.display_name else ""
+            self.place_results_combo.addItem(f"{place.name} ({place.kind})" + (f" — {parents}" if parents else ""))
             self.place_results_combo.setItemData(
                 self.place_results_combo.count() - 1, place.display_name, Qt.ItemDataRole.ToolTipRole
             )
         self.place_results_combo.setVisible(len(self._places) > 1)
+        self.place_results_row.setVisible(len(self._places) > 1)
         if self._places:
             self.place_results_combo.setCurrentIndex(0)
             self.set_place_area(self._places[0])
@@ -982,6 +1174,7 @@ class ParameterFormView(QWidget):
         self._places = []
         self.place_results_combo.clear()
         self.place_results_combo.hide()
+        self.place_results_row.hide()
         self.place_edit.clear()
         self._set_place_busy(False)
 
@@ -1019,6 +1212,14 @@ class ParameterFormView(QWidget):
     def _on_query_failed(self, exc: Exception) -> None:
         self.assistant.set_busy(False)
         self.assistant.show_error(str(exc) if isinstance(exc, GeeAssistError) else "Something went wrong. Please try again.")
+        if isinstance(exc, ProRequiredError):
+            self.offer_pro(str(exc))
+
+    def offer_pro(self, reason: str) -> None:
+        """The query assistant needs GEE-Assist Pro: show how to get it."""
+        from frontend.views.pro_dialog import offer_pro
+
+        offer_pro(self, self._facade, reason)
 
     def apply_form(self, form: FormDTO) -> list[str]:
         """Put the values of ``form`` into the widgets. Returns the names of the parts filled.
@@ -1274,13 +1475,13 @@ class ParameterFormView(QWidget):
         labels["output_dir"] = "Create or open a project"
         if missing:
             links = "  ·  ".join(
-                f'<a href="{key}" style="color:{_NEEDED}; text-decoration:underline;">{labels[key]}</a>'
+                f'<a href="{key}" style="color:{_needed()}; text-decoration:underline;">{labels[key]}</a>'
                 for key in missing
             )
-            self.required_label.setText(f'<span style="color:{_NEEDED};">● Still needed:</span>&nbsp; {links}')
+            self.required_label.setText(f'<span style="color:{_needed()};">● Still needed:</span>&nbsp; {links}')
             self.required_label.setToolTip("Click a field to go to it.")
         else:
-            self.required_label.setText(f'<span style="color:{_DONE};">✓ All required fields are filled.</span>')
+            self.required_label.setText(f'<span style="color:{_done()};">✓ All required fields are filled.</span>')
             self.required_label.setToolTip("")
 
         for index, button in enumerate(self._modern_tab_buttons):
@@ -1304,16 +1505,18 @@ class ParameterFormView(QWidget):
         if key == "aoi":
             return self.import_button if self.aoi_file_toggle.isChecked() else self.place_edit
         if key == "output_dir":
-            return self.output_dir_edit if not self._modern else self._error_labels.get("output_dir")
+            return self.output_dir_edit if not self._paneled else self._error_labels.get("output_dir")
         targets = self._error_targets.get(key, ())
         return targets[0] if targets else self._error_labels.get(key)
 
     def go_to_field(self, key: str) -> None:
         """Show the field ``key`` (switching tab in the modern layout), scroll to it and focus it."""
-        if self._modern and key in FIELD_TABS:
+        if self._paneled and key in FIELD_TABS:
             index = FIELD_TABS[key]
             self._modern_tabs.button(index).setChecked(True)
             self._modern_stack.setCurrentIndex(index)
+            if self._studio:
+                self._set_studio_step_text(index)
         if key == "output_dir" and not self.output_dir_edit.text().strip():
             self.status_banner.show_error(NO_PROJECT_FOLDER + ".")
         widget = self._field_widget(key)
@@ -1338,6 +1541,10 @@ class ParameterFormView(QWidget):
             width = max(MODERN_PANEL_MIN_WIDTH, min(MODERN_PANEL_WIDTH, int(self.width() * 0.42)))
             self._modern_panel.setFixedWidth(width)
             self.modern_subtitle.setVisible(self.height() >= SHORT_PAGE)
+        elif self._studio:
+            # Drop the map caption and header subtitle on short screens to buy vertical room.
+            self.modern_subtitle.setVisible(self.height() >= SHORT_PAGE)
+            self._studio_map_caption.setVisible(self.height() >= SHORT_PAGE)
         else:
             narrow = self.width() < NARROW_PAGE
             self._time_output_row.setDirection(

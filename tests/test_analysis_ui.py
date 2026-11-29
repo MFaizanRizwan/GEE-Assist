@@ -472,3 +472,134 @@ def test_a_failed_analysis_is_not_announced(page):
     view.run()
     _wait(lambda: not view.running)
     assert finished == [] and "band is missing" in view.banner.text()
+
+
+# ------------------------------------------------------------------ saved results, setup, legend
+def _saved(index, dataset):
+    return ResultDTO(f"s{index}", "Vegetation", ["NDVI"], {"NDVI mean": 0.1 * index},
+                     f"C:/work/MyProject/analysis/r{index}.tif", created_at=f"2026-11-2{index}T10:00:00",
+                     dataset=dataset, saved=True)
+
+
+def test_the_filmstrip_shows_the_chosen_datasets_results_and_the_saved_tab_all(page):
+    view, facade = page
+    facade.list_saved_results.return_value = [_saved(1, AFTER), _saved(2, BEFORE), _saved(3, AFTER), _saved(4, None)]
+    view._load_filmstrip()
+    _wait(lambda: view.sym_panel.saved_list.count() == 4)
+    view.choose_dataset(AFTER)
+    assert list(view.filmstrip.tiles) == ["C:/work/MyProject/analysis/r1.tif", "C:/work/MyProject/analysis/r3.tif"]
+    view.choose_dataset(DatasetDTO("2", "x", "c:/DATA/before.tif"))  # the same file, spelled differently
+    assert list(view.filmstrip.tiles) == ["C:/work/MyProject/analysis/r2.tif"]
+    view.choose_dataset(None)
+    assert view.filmstrip.tiles == {} and "Choose a dataset" in view.filmstrip.empty.text()
+    opened = []
+    view.open_in_viewer_requested.connect(opened.append)
+    view.sym_panel._open_saved(view.sym_panel.saved_list.item(1))
+    assert opened == ["C:/work/MyProject/analysis/r2.tif"]
+
+
+def test_the_setup_button_folds_and_reopens_the_steps(page):
+    view, _ = page
+    view.run()
+    _wait(lambda: view.layers)
+    assert not view.setup_is_open() and view.setup_button.text() == "Show setup"
+    view.setup_button.click()
+    assert view.setup_is_open() and view.setup_button.text() == "Hide setup"
+    view.setup_button.click()
+    assert not view.setup_is_open()
+
+
+def test_the_legend_keeps_its_bar_and_range_when_the_symbology_changes():
+    from frontend.widgets.map_overlays import LegendOverlay
+
+    from PyQt6.QtWidgets import QLabel, QWidget
+
+    host = QWidget()
+    host.resize(600, 400)
+    legend = LegendOverlay(parent=host)
+    host.show()
+    legend.show_scale("NDVI", ("#000000", "#FFFFFF"), -0.1, 0.35, 0.8)
+    first = legend.size()
+    # Redrawn while visible (another ramp, then another stretch), it used to shrink to a clipped
+    # stub; now it keeps the full colour bar (168px wide) and the row of numbers under it.
+    for low, high in ((-1.0, 1.0), (0.0, 0.5)):
+        legend.show_scale("NDVI", ("#FF0000", "#0000FF"), low, (low + high) / 2, high)
+        assert legend.width() >= 168 and legend.height() >= first.height() - 2
+    labels = [w.text() for w in legend.findChildren(QLabel) if w.isVisibleTo(legend)]
+    assert {"0", "0.250", "0.500"} <= set(labels)
+    host.deleteLater()
+
+
+def test_every_tab_of_the_symbology_panel_fits_the_column_beside_the_map():
+    import numpy as np
+    from PyQt6.QtWidgets import QScrollArea
+
+    from frontend.views.analysis_view import SIDE_WIDTH
+    from frontend.widgets.symbology_panel import SymbologyPanel
+
+    values = np.linspace(-1234.5, 98765.4, 600, dtype="float32").reshape(20, 30)  # wide numbers
+    counts, edges = np.histogram(values, bins=40)
+    scale = MapLayerDTO("NDVI", "Normalized Difference Vegetation Index", "vegetation", np.zeros((20, 30, 4), "uint8"),
+                        LegendDTO("scale", "NDVI", -0.2, 0.8, ("#000000", "#FFFFFF")), 30, 20, kind="scale",
+                        values=values, stats={"min": -1234.5, "max": 98765.4, "mean": 45678.9, "std": 12345.6,
+                                              "p2": -1000.2, "p98": 97000.1},
+                        histogram=(counts.tolist(), edges.tolist()))
+    classes = MapLayerDTO("LC", "Land cover", "classes", np.zeros((20, 30, 4), "uint8"),
+                          LegendDTO("classes", "Land cover", 0, 1, ()), 30, 20, kind="classes",
+                          class_fractions=(("Trees", "#397d49", 0.3), ("Shrub and scrub land cover", "#dfc35a", 0.7)))
+    run = {"device": "GPU: NVIDIA GeForce RTX 3060 Laptop GPU", "duration": "12.34 s",
+           "dataset": "Sentinel-2_73.0921_31.4270_2026-08-27_2026-11-27"}
+    panel = SymbologyPanel(dark=True)
+    panel.resize(SIDE_WIDTH - 28, 640)  # the column, less its margins
+    panel.show()
+    # Unwrappable text (ramp names, class names, the dataset name, stat tile titles) used to make
+    # tabs ~400-470px wide, cutting off their right side (sliders, "Reset symbology", values).
+    for layer in (scale, classes):
+        panel.set_layer(layer, run)
+        for tab in range(3):
+            panel._tabs.button(tab).click()
+            QTest.qWait(30)
+            page = panel._pages.currentWidget()
+            if page is panel._sym_stack:
+                page = page.currentWidget()
+            if isinstance(page, QScrollArea):
+                assert page.horizontalScrollBar().maximum() == 0, (layer.kind, tab)
+                assert page.widget().width() <= page.viewport().width(), (layer.kind, tab)
+            assert page.minimumSizeHint().width() <= panel.width(), (layer.kind, tab)
+    panel.deleteLater()
+
+
+
+def test_the_analysed_image_can_be_exported_as_png_jpeg_or_geotiff(page, tmp_path, monkeypatch):
+    import dataclasses
+
+    import numpy as np
+    from PyQt6.QtGui import QImage
+
+    view, facade = page
+    assert not view.export_button.isEnabled()                       # nothing to export yet
+    rgba = np.zeros((4, 6, 4), dtype="uint8")
+    rgba[:, :3] = (30, 140, 60, 255)                                 # left half: green; right half: no-data
+    facade.get_map_layers.return_value = [dataclasses.replace(facade.get_map_layers.return_value[0], data=rgba)]
+    geotiff = tmp_path / "result.tif"
+    geotiff.write_bytes(b"II*\0 the analysis result")
+    facade.run_analysis.return_value = dataclasses.replace(facade.run_analysis.return_value,
+                                                           output_path=str(geotiff))
+    view.run()
+    _wait(lambda: view.layers)
+    assert view.export_button.isEnabled()
+    assert view.suggested_export_name() == "result_NDVI"
+
+    png = QImage(view.export_to(str(tmp_path / "out" / "ndvi.png")))
+    assert (png.width(), png.height()) == (6, 4)                     # full resolution
+    assert png.pixelColor(0, 0).green() == 140 and png.pixelColor(5, 0).alpha() == 0   # no-data transparent
+    jpeg = QImage(view.export_to(str(tmp_path / "ndvi"), ".jpg"))      # the extension comes from the format
+    assert jpeg.pixelColor(5, 0).lightness() > 240                     # no-data on white
+    tif = view.export_to(str(tmp_path / "copy.tif"))
+    assert open(tif, "rb").read() == geotiff.read_bytes()              # the georeferenced result itself
+
+    chosen = []
+    monkeypatch.setattr("frontend.views.analysis_view.QFileDialog.getSaveFileName",
+                        lambda *a: chosen.append(a) or (str(tmp_path / "picked.png"), a[3].split(";;")[0]))
+    view.export_button.click()
+    assert chosen and (tmp_path / "picked.png").exists() and "Exported picked.png" in view.banner.text()

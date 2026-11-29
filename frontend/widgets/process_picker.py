@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from backend.dto.analysis_dto import AnalysisOptionDTO, FormulaDTO, ProcessOptionDTO
-from frontend import theme
+from frontend import theme, theming
 
 ALL = "All"
 CHIP_ROW_WIDTH = 320  # sub-type chips start a new row beyond this (the panel is narrow)
@@ -42,7 +42,8 @@ ANALYSIS_COLOURS: dict[str, str] = {
     "LULC": "#8C6239",
 }
 
-STYLESHEET = f"""
+def stylesheet():
+    return f"""
 QPushButton#AnalysisTile {{
     text-align: left; border: 1px solid {theme.BORDER_STRONG}; border-radius: 10px; padding: 8px 10px;
     background: {theme.WHITE}; color: {theme.INK};
@@ -61,7 +62,7 @@ QLabel#CardKey {{ color: {theme.INK}; font-weight: 700; font-size: 10pt; }}
 QFrame#ProcessCard[available="false"] QLabel#CardKey {{ color: {theme.MUTED}; }}
 QLabel#CardName {{ color: {theme.TEXT}; font-size: 9pt; }}
 QLabel#CardFormula {{ color: {theme.MUTED}; font-family: "{FORMULA_FONT}", "{theme.SERIF}"; font-size: 9pt; }}
-QLabel#CardReason {{ color: {theme.ERROR}; font-size: 8.5pt; }}
+QLabel#CardReason {{ color: {theme.ERROR}; font-size: 8pt; }}
 QLabel#CardCheck {{
     border: 1.5px solid {theme.BORDER_STRONG}; border-radius: 10px; background: {theme.WHITE};
     color: {theme.WHITE}; font-weight: 700; font-size: 9pt;
@@ -71,7 +72,7 @@ QLabel#CardBadge {{
     color: {theme.OCEAN_DARK}; background: {theme.INFO_BG}; border: 1px solid {theme.INFO_BORDER};
     border-radius: 8px; padding: 0 6px; font-size: 8pt;
 }}
-QLabel#GroupTitle {{ color: {theme.MUTED}; font-size: 8.5pt; font-weight: 700; letter-spacing: 0.5px; }}
+QLabel#GroupTitle {{ color: {theme.MUTED}; font-size: 8pt; font-weight: 700; letter-spacing: 0.5px; }}
 QLabel#SectionCan {{ color: {theme.SUCCESS}; font-weight: 700; }}
 QPushButton#SectionCannot {{
     color: {theme.MUTED}; font-weight: 700; border: none; background: transparent; padding: 2px 0;
@@ -79,7 +80,7 @@ QPushButton#SectionCannot {{
 }}
 QPushButton#SectionCannot:hover {{ color: {theme.INK}; }}
 QPushButton#SubtypeChip {{
-    border: 1px solid {theme.BORDER_STRONG}; border-radius: 12px; padding: 3px 10px; font-size: 8.5pt;
+    border: 1px solid {theme.BORDER_STRONG}; border-radius: 12px; padding: 3px 10px; font-size: 8pt;
     font-weight: 600; background: {theme.WHITE}; color: {theme.INK};
 }}
 QPushButton#SubtypeChip:hover {{ background: {theme.FOAM}; }}
@@ -220,7 +221,7 @@ class ProcessPicker(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setStyleSheet(STYLESHEET)
+        theming.styled(self, stylesheet)
         self.option: AnalysisOptionDTO | None = None
         self.cards: dict[str, ProcessCard] = {}
         self.subtype = ALL

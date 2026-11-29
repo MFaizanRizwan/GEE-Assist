@@ -26,6 +26,7 @@ from backend.auth_exceptions import AuthError, SessionExpiredError
 from backend.business.facade import IBusinessFacade
 from backend.dto.user_dto import UserDTO, UserPageDTO
 from frontend import theme
+from frontend import theming
 from frontend.views.account_dialogs import ChangePasswordDialog, CreateUserDialog, EditDetailsDialog
 from frontend.views.account_view import Avatar, format_date
 from frontend.widgets.form_widgets import Banner, BusyButton
@@ -71,7 +72,7 @@ class UserDetailsPanel(QFrame):
         self.avatar = Avatar(56)
         self.name = QLabel("Select a user")
         self.name.setWordWrap(True)
-        self.name.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 15pt; color: {theme.INK};")
+        theming.styled(self.name, lambda: f"font-family: '{theme.SERIF}'; font-size: 16.2pt; color: {theme.INK};")
         self.meta = QLabel("", objectName="Muted")
         self.meta.setWordWrap(True)
         self.meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -146,6 +147,7 @@ class UserDetailsPanel(QFrame):
             (user.email or "No email") + ("" if user.email_verified else "  (not verified)"),
             user.phone_number or "No phone number",
             f"Signs in with {'Google' if user.auth_provider == 'google' else 'a password'}",
+            f"Plan: {user.plan_text}",
             f"Last sign-in: {format_date(user.last_login_at)}",
         ]
         self.meta.setText("\n".join(lines))
@@ -264,6 +266,9 @@ class UserAdminDialog(QDialog):
         self.refresh.setFixedWidth(120)
         self.add_user = QPushButton("Add user", objectName="PrimaryButton")
         self.add_user.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.payments = QPushButton("Pro payments", objectName="SecondaryButton")
+        self.payments.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.payments.setToolTip("Approve or reject the Pro payments users have sent")
         head = QHBoxLayout()
         head_text = QVBoxLayout()
         head_text.setSpacing(2)
@@ -273,6 +278,7 @@ class UserAdminDialog(QDialog):
         head.addStretch(1)
         head.addWidget(self.search)
         head.addWidget(self.refresh)
+        head.addWidget(self.payments)
         head.addWidget(self.add_user)
 
         self.banner = Banner()
@@ -327,6 +333,7 @@ class UserAdminDialog(QDialog):
         self.search.textChanged.connect(self._apply_filter)
         self.search.returnPressed.connect(self.find_by_email)
         self.add_user.clicked.connect(self.open_create_user)
+        self.payments.clicked.connect(self.open_payments)
         self.prev_button.clicked.connect(lambda: self._go(self._skip - PAGE_SIZE))
         self.next_button.clicked.connect(lambda: self._go(self._skip + PAGE_SIZE))
         self.table.itemSelectionChanged.connect(self._on_selection)
@@ -420,6 +427,16 @@ class UserAdminDialog(QDialog):
     def _on_user_deleted(self, user: UserDTO) -> None:
         self.reload()
         self.banner.show_success(f"The account of {user.full_name} (@{user.username}) was deleted.")
+
+    # ------------------------------------------------------------------ Pro payments
+    def open_payments(self) -> None:
+        """Review the Pro payments users sent; the list is reloaded afterwards to show new Pro dates."""
+        from frontend.views.pro_dialog import PaymentsAdminDialog
+
+        dialog = PaymentsAdminDialog(self._facade, self)
+        dialog.session_expired.connect(self._expired)
+        dialog.exec()
+        self.reload()
 
     # ------------------------------------------------------------------ add / find
     def open_create_user(self) -> None:

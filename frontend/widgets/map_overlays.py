@@ -11,7 +11,7 @@ import math
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 
 def _nice_distance(metres: float) -> float:
@@ -96,27 +96,36 @@ class LegendOverlay(QFrame):
         self._title = QLabel()
         self._title.setStyleSheet(f"color: {self._muted}; font-size: 8pt; font-weight: 700; letter-spacing: 0.6px;")
         self._layout.addWidget(self._title)
-        self._body = QVBoxLayout()
-        self._body.setSpacing(5)
-        self._layout.addLayout(self._body)
+        self._content: QWidget | None = None   # the bar + range, or the class list
         self.hide()
 
-    def _clear(self) -> None:
-        while self._body.count():
-            item = self._body.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
-            elif item.layout() is not None:
-                inner = item.layout()
-                while inner.count():
-                    sub = inner.takeAt(0)
-                    if sub.widget() is not None:
-                        sub.widget().deleteLater()
+    def _new_content(self) -> QWidget:
+        """Replace the legend's body with a fresh, empty container.
+
+        The old body is hidden at once (``deleteLater`` alone leaves it painted and sized in
+        until the event loop runs). The new one is filled by the caller and shown in
+        ``_finish`` before measuring: Qt only shows a widget added to an already-visible
+        parent later, so measuring it straight away shrank the legend to a clipped stub
+        whenever the symbology changed."""
+        if self._content is not None:
+            self._content.hide()
+            self._layout.removeWidget(self._content)
+            self._content.deleteLater()
+        self._content = QWidget(self)
+        self._content.setStyleSheet("background: transparent;")
+        return self._content
+
+    def _finish(self, visible: bool) -> None:
+        self._layout.addWidget(self._content)
+        self._content.show()
+        self._layout.activate()
+        self.setVisible(visible)
+        self.adjustSize()
 
     def show_classes(self, title: str, rows: list[tuple[str, str]]) -> None:
         self._title.setText(title.upper())
-        self._clear()
-        grid = QGridLayout()
+        grid = QGridLayout(self._new_content())
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(4)
         for row, (label, colour) in enumerate(rows):
@@ -128,15 +137,19 @@ class LegendOverlay(QFrame):
             grid.addWidget(swatch, row, 0)
             grid.addWidget(name, row, 1)
         grid.setColumnStretch(1, 1)
-        self._body.addLayout(grid)
-        self.setVisible(bool(rows))
-        self.adjustSize()
+        self._finish(bool(rows))
 
-    def show_scale(self, title: str, colours: tuple[str, ...], low: float, mid: float, high: float) -> None:
+    def show_scale(self, title: str, colours: tuple[str, ...], low: float, mid: float, high: float,
+                   meaning: tuple[str, str] | None = None) -> None:
+        """A colour bar from ``low`` to ``high``; with ``meaning`` (what low and high values
+        mean, e.g. "Bare ground / water" and "Dense, healthy vegetation"), a swatch of each
+        end's colour beside its meaning, so the legend says what the colours are."""
         self._title.setText(title.upper())
-        self._clear()
+        body = QVBoxLayout(self._new_content())
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(5)
         bar = _OverlayColourBar(colours, self._dark)
-        self._body.addWidget(bar)
+        body.addWidget(bar)
         ends = QHBoxLayout()
         for value, align in ((low, Qt.AlignmentFlag.AlignLeft), (mid, Qt.AlignmentFlag.AlignHCenter),
                              (high, Qt.AlignmentFlag.AlignRight)):
@@ -144,9 +157,74 @@ class LegendOverlay(QFrame):
             label.setStyleSheet(f"color: {self._ink}; font-size: 8pt;")
             label.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
             ends.addWidget(label, 1)
-        self._body.addLayout(ends)
-        self.setVisible(True)
+        body.addLayout(ends)
+        if meaning and colours:
+            means = QGridLayout()
+            means.setContentsMargins(0, 2, 0, 0)
+            means.setHorizontalSpacing(7)
+            means.setVerticalSpacing(3)
+            # high first: it reads like the bar's right end, then its left
+            for row, (colour, text, arrow) in enumerate(((colours[-1], meaning[1], "High"),
+                                                         (colours[0], meaning[0], "Low"))):
+                swatch = QLabel()
+                swatch.setFixedSize(11, 11)
+                swatch.setStyleSheet(f"background: {colour}; border-radius: 2px;")
+                label = QLabel(f"<span style='color:{self._muted}'>{arrow}</span>&nbsp; {text}")
+                label.setStyleSheet(f"color: {self._ink}; font-size: 8.5pt;")
+                means.addWidget(swatch, row, 0)
+                means.addWidget(label, row, 1)
+            means.setColumnStretch(1, 1)
+            body.addLayout(means)
+        self._finish(True)
+
+
+class ValueReadout(QFrame):
+    """The value under the pointer, floating over a map: the value (or class) in bold with
+    what it is, and the place under the pointer. Hidden while the pointer is off the map."""
+
+    def __init__(self, dark: bool = False, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("ValueReadout")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)  # never blocks the map
+        bg = "rgba(14, 22, 19, 0.86)" if dark else "rgba(255, 255, 255, 0.94)"
+        border = "#2A3A32" if dark else "#D8DED9"
+        self._ink = "#E7EEEA" if dark else "#1C2B26"
+        self._muted = "#93A79D" if dark else "#5A6B63"
+        self.setStyleSheet(
+            f"#ValueReadout {{ background: {bg}; border: 1px solid {border}; border-radius: 9px; }}"
+            f"#ValueReadout QLabel {{ background: transparent; }}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(11, 7, 12, 8)
+        layout.setSpacing(1)
+        self.value = QLabel()
+        self.value.setStyleSheet(f"color: {self._ink}; font-size: 10.5pt;")
+        self.place = QLabel()
+        self.place.setStyleSheet(f"color: {self._muted}; font-size: 8pt;")
+        layout.addWidget(self.value)
+        layout.addWidget(self.place)
+        self.hide()
+
+    def show_value(self, value: str, what: str, lon: float, lat: float) -> None:
+        """e.g. value "0.421", what "NDVI": shows **0.421** NDVI, then 31.42710° N, 73.09210° E."""
+        what_html = f"&nbsp; <span style='color:{self._muted}; font-size:8.5pt'>{_escape(what)}</span>" if what else ""
+        self.value.setText(f"<b>{_escape(value)}</b>{what_html}")
+        self.place.setText(_place(lon, lat))
         self.adjustSize()
+        self.show()
+        self.raise_()
+
+    def text(self) -> str:
+        """What it shows, as plain text (for tests)."""
+        return f"{self.value.text()} | {self.place.text()}"
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _place(lon: float, lat: float) -> str:
+    return f"{abs(lat):.5f}° {'N' if lat >= 0 else 'S'},  {abs(lon):.5f}° {'E' if lon >= 0 else 'W'}"
 
 
 class _OverlayColourBar(QWidget):
@@ -154,7 +232,11 @@ class _OverlayColourBar(QWidget):
         super().__init__(parent)
         self._colours = colours or ("#000000", "#FFFFFF")
         self._dark = dark
-        self.setFixedSize(168, 12)
+        # Fill the legend's width so the low / mid / high labels line up with the bar's ends
+        # (a long layer title no longer leaves the labels floating past the bar).
+        self.setFixedHeight(12)
+        self.setMinimumWidth(168)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt API)
         painter = QPainter(self)

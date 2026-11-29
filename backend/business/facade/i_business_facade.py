@@ -13,6 +13,19 @@ from backend.dto.project_dto import AnalysisRecordDTO, ProjectDTO
 from backend.dto.report_dto import ExplanationFileDTO
 from backend.dto.settings_dto import AppSettingsDTO, AppSettingsUpdateDTO
 from backend.dto.result_dto import ResultDTO
+from backend.dto.vector_dto import VectorLayerDTO
+from backend.dto.terrain_dto import TerrainInfoDTO, TerrainProductDTO
+from backend.dto.interpolation_dto import IDWParamsDTO, IDWResultDTO, SamplePointDTO
+from backend.dto.prediction_dto import (
+    AlgorithmDTO,
+    PredictionDeviceDTO,
+    PredictionProgress,
+    PredictionRequestDTO,
+    PredictionResultDTO,
+    RasterBandsDTO,
+)
+from backend.dto.catalog_dto import CatalogRequestDTO, CatalogResultDTO, CatalogSourceDTO
+from backend.dto.payment_dto import NewPaymentDTO, PaymentDTO, PaymentPageDTO, ProPlanDTO
 from backend.dto.user_dto import (
     GoogleSignInDTO,
     NewUserDTO,
@@ -135,9 +148,27 @@ class IBusinessFacade(ABC):
     @abstractmethod
     def remove_profile_photo(self) -> bool: ...
 
+    # ------------------------------------------------------------- GEE-Assist Pro
+    @abstractmethod
+    def get_pro_plan(self) -> ProPlanDTO:
+        """The Pro price, the mobile account to pay, and the signed-in user's Pro status."""
+
+    @abstractmethod
+    def submit_pro_payment(self, payment: NewPaymentDTO) -> ValidationDTO: ...
+
+    @abstractmethod
+    def list_my_payments(self) -> list[PaymentDTO]: ...
+
+    @abstractmethod
+    def list_payments(self, status: str | None = None, skip: int = 0, limit: int = 50) -> PaymentPageDTO: ...
+
+    @abstractmethod
+    def review_payment(self, payment_id: str, approve: bool, note: str | None = None) -> PaymentDTO: ...
+
     # ------------------------------------------------------------- query input
     @abstractmethod
-    def submit_query(self, text: str | None) -> FormDTO: ...
+    def submit_query(self, text: str | None) -> FormDTO:
+        """Fill the form from a natural-language request (AI: needs Pro, else ProRequiredError)."""
 
     @abstractmethod
     def submit_form(self, form: FormDTO) -> ValidationDTO: ...
@@ -261,6 +292,96 @@ class IBusinessFacade(ABC):
 
     @abstractmethod
     def raster_values_at(self, info: RasterInfoDTO, lon: float, lat: float) -> dict[str, float | None]: ...
+
+    # ------------------------------------------------------------- vector maps (shapefiles)
+    @abstractmethod
+    def load_shapefile(self, path: str) -> VectorLayerDTO:
+        """Read a shapefile (.shp) and reproject it to WGS84 for the Vector Maps page."""
+
+    @abstractmethod
+    def vector_rings_in_crs(self, layer: VectorLayerDTO, crs: str) -> list[list[tuple[float, float]]]:
+        """A loaded layer's rings in another coordinate system (to draw it over a projected raster)."""
+
+    # ------------------------------------------------------------- digital elevation model (DEM)
+    @abstractmethod
+    def describe_dem(self, path: str) -> TerrainInfoDTO:
+        """Read a DEM GeoTIFF's details (extent, cell size, elevation range) for the DEM page."""
+
+    @abstractmethod
+    def render_terrain(self, info: TerrainInfoDTO, product: str, params: dict | None = None,
+                       max_size: int = 1600) -> TerrainProductDTO:
+        """Draw a derived surface: elevation (shaded relief), hillshade, slope, aspect or contours."""
+
+    @abstractmethod
+    def save_terrain_product(self, info: TerrainInfoDTO, product: str, path: str,
+                             params: dict | None = None) -> str:
+        """Write a derived surface as a GeoTIFF at the DEM's full resolution; returns its path."""
+
+    # ------------------------------------------------------------- IDW interpolation
+    @abstractmethod
+    def interpolate_idw(self, points, field: str, params: IDWParamsDTO | None = None) -> IDWResultDTO:
+        """Interpolate sample points (SamplePointDTO) into an inverse-distance-weighted raster surface."""
+
+    @abstractmethod
+    def save_interpolation(self, result: IDWResultDTO, path: str) -> str:
+        """Write an interpolated surface as a GeoTIFF (EPSG:4326); returns its path."""
+
+    @abstractmethod
+    def inspect_points_csv(self, path: str):
+        """A CSV of sample points: its columns and the longitude / latitude columns guessed."""
+
+    @abstractmethod
+    def load_points_csv(self, path: str, lon_column: str = "", lat_column: str = "") -> VectorLayerDTO:
+        """A CSV's rows as a point layer (WGS84 degrees), for IDW."""
+
+    # ------------------------------------------------------------- updating the app
+    @abstractmethod
+    def can_self_update(self) -> bool:
+        """True in the packaged app (its .exe can be replaced); False when run from source."""
+
+    @abstractmethod
+    def download_update(self, info, progress=None, cancelled=None):
+        """Download and check the release in ``info`` (AppVersionDTO); returns the new .exe's path."""
+
+    @abstractmethod
+    def install_update(self, new_file) -> str:
+        """Swap the new .exe in: "swapped" (restart now) or "elevated" (quit now; a helper finishes)."""
+
+    @abstractmethod
+    def app_executable(self) -> str:
+        """The running app's .exe (where it was installed)."""
+
+    # ------------------------------------------------------------- machine-learning prediction
+    @abstractmethod
+    def prediction_algorithms(self, task: str) -> list[AlgorithmDTO]:
+        """The algorithms offered for a prediction task, with whether each can run here."""
+
+    @abstractmethod
+    def describe_prediction_input(self, path: str) -> RasterBandsDTO:
+        """A GeoTIFF's bands and the date its name suggests, for the Prediction page."""
+
+    @abstractmethod
+    def get_prediction_device(self, use_gpu: bool = True) -> PredictionDeviceDTO:
+        """Where the Prediction page trains (GPU or CPU, per library), the graphics cards found, and why."""
+
+    @abstractmethod
+    def run_prediction(self, request: PredictionRequestDTO,
+                       progress: PredictionProgress | None = None) -> PredictionResultDTO:
+        """Train, score and rank the chosen algorithms on past and present data, and predict."""
+
+    @abstractmethod
+    def save_prediction(self, result: PredictionResultDTO, path: str, key: str = "") -> str:
+        """Write a prediction (the best model's, or ``key``'s) as a GeoTIFF; returns its path."""
+
+    # ------------------------------------------------------------- data catalog (downloading datasets)
+    @abstractmethod
+    def list_data_sources(self) -> list[CatalogSourceDTO]:
+        """The data providers (Earth Engine, Natural Earth, Geofabrik, HDX) and their choices."""
+
+    @abstractmethod
+    def download_dataset(self, request: CatalogRequestDTO, dest_dir: str,
+                         on_progress=None) -> CatalogResultDTO:
+        """Download a dataset from a provider into a fresh folder under ``dest_dir``."""
 
     # ------------------------------------------------------------- analysis (UC-06) and its formula table
     @abstractmethod

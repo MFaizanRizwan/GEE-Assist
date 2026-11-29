@@ -12,7 +12,11 @@ from backend.business.explanation.i_explanation_service import IExplanationServi
 from backend.business.facade.i_business_facade import IBusinessFacade
 from backend.business.report.i_report_service import IReportService
 from backend.business.map.i_map_service import IMapService
+from backend.business.catalog.i_catalog_service import ICatalogService
+from backend.business.interpolation.i_interpolation_service import IInterpolationService
 from backend.business.request.i_request_service import IRequestService
+from backend.business.terrain.i_terrain_service import ITerrainService
+from backend.business.vector.i_vector_service import IVectorService
 from backend.business.settings.i_settings_service import ISettingsService
 from backend.business.user.i_user_service import IUserService
 from backend.dto import CheckDTO, DownloadJobDTO, FormDTO, PlaceDTO, ValidationDTO
@@ -20,12 +24,28 @@ from backend.dto.version_dto import AppVersionDTO
 from backend.dto.analysis_dto import AnalysisOptionDTO, AnalysisRequestDTO, ComputeDeviceDTO, FormulaDTO
 from backend.dto.download_dto import JOB_COMPLETED, DatasetDTO
 from backend.dto.explanation_dto import ExplanationDTO, ExplanationRequestDTO
+from backend.dto.payment_dto import NewPaymentDTO, PaymentDTO, PaymentPageDTO, ProPlanDTO
 from backend.dto.map_dto import MapLayerDTO, RasterInfoDTO, RasterViewDTO, ViewPresetDTO
 from backend.dto.project_dto import AnalysisRecordDTO, ProjectDTO
 from backend.dto.report_dto import ExplanationFileDTO
 from backend.dto.settings_dto import AppSettingsDTO, AppSettingsUpdateDTO
 from backend.dto.result_dto import ResultDTO
-from backend.exceptions import AnalysisError, ExplanationError, GeeAssistError, ProjectError, ReportError
+from backend.dto.vector_dto import VectorLayerDTO
+from backend.dto.terrain_dto import TerrainInfoDTO, TerrainProductDTO
+from backend.dto.interpolation_dto import IDWParamsDTO, IDWResultDTO
+from backend.dto.prediction_dto import PredictionProgress, PredictionRequestDTO, PredictionResultDTO
+from backend.dto.catalog_dto import CatalogRequestDTO, CatalogResultDTO, CatalogSourceDTO
+from backend.exceptions import (
+    AnalysisError,
+    CatalogError,
+    ExplanationError,
+    GeeAssistError,
+    InterpolationError,
+    ProjectError,
+    ReportError,
+    TerrainError,
+    VectorError,
+)
 from backend.dto.user_dto import (
     GoogleSignInDTO,
     NewUserDTO,
@@ -56,6 +76,12 @@ class BusinessFacade(IBusinessFacade):
         settings_service: ISettingsService | None = None,
         explanation_service: IExplanationService | None = None,
         report_service: IReportService | None = None,
+        vector_service: IVectorService | None = None,
+        terrain_service: ITerrainService | None = None,
+        interpolation_service: IInterpolationService | None = None,
+        catalog_service: ICatalogService | None = None,
+        prediction_service=None,
+        updater=None,
     ):
         self._user_service = user_service
         self._request_service = request_service
@@ -65,6 +91,16 @@ class BusinessFacade(IBusinessFacade):
         self._settings_service = settings_service
         self._explanation_service = explanation_service
         self._report_service = report_service
+        self._vector_service = vector_service
+        self._terrain_service = terrain_service
+        self._interpolation_service = interpolation_service
+        self._catalog_service = catalog_service
+        self._prediction_service = prediction_service
+        if updater is None:
+            from backend.business.update import AppUpdater
+
+            updater = AppUpdater()
+        self._updater = updater
 
     # ------------------------------------------------------------- authentication
     def is_server_available(self) -> bool:
@@ -172,7 +208,24 @@ class BusinessFacade(IBusinessFacade):
         return self._user_service.remove_profile_photo()
 
     # ------------------------------------------------------------- query input
+    # ------------------------------------------------------------- GEE-Assist Pro
+    def get_pro_plan(self) -> ProPlanDTO:
+        return self._user_service.get_pro_plan()
+
+    def submit_pro_payment(self, payment: NewPaymentDTO) -> ValidationDTO:
+        return self._user_service.submit_pro_payment(payment)
+
+    def list_my_payments(self) -> list[PaymentDTO]:
+        return self._user_service.list_my_payments()
+
+    def list_payments(self, status: str | None = None, skip: int = 0, limit: int = 50) -> PaymentPageDTO:
+        return self._user_service.list_payments(status, skip, limit)
+
+    def review_payment(self, payment_id: str, approve: bool, note: str | None = None) -> PaymentDTO:
+        return self._user_service.review_payment(payment_id, approve, note)
+
     def submit_query(self, text: str | None) -> FormDTO:
+        self._user_service.require_pro()  # the query assistant is an AI feature
         return self._request_service.submit_query(text)
 
     def submit_form(self, form: FormDTO) -> ValidationDTO:
@@ -315,6 +368,106 @@ class BusinessFacade(IBusinessFacade):
     def raster_values_at(self, info: RasterInfoDTO, lon: float, lat: float) -> dict[str, float | None]:
         return self._map_service.values_at(info, lon, lat)
 
+    # ------------------------------------------------------------- vector maps (shapefiles)
+    def load_shapefile(self, path: str) -> VectorLayerDTO:
+        return self._vector().load_shapefile(path)
+
+    def vector_rings_in_crs(self, layer: VectorLayerDTO, crs: str):
+        return self._vector().rings_in_crs(layer, crs)
+
+    def _vector(self) -> IVectorService:
+        if self._vector_service is None:
+            raise VectorError("Vector maps are not set up in this build.")
+        return self._vector_service
+
+    # ------------------------------------------------------------- digital elevation model (DEM)
+    def describe_dem(self, path: str) -> TerrainInfoDTO:
+        return self._terrain().describe(path)
+
+    def render_terrain(self, info: TerrainInfoDTO, product: str, params: dict | None = None,
+                       max_size: int = 1600) -> TerrainProductDTO:
+        return self._terrain().render(info, product, params, max_size)
+
+    def save_terrain_product(self, info: TerrainInfoDTO, product: str, path: str,
+                             params: dict | None = None) -> str:
+        return self._terrain().save_product(info, product, path, params)
+
+    def _terrain(self) -> ITerrainService:
+        if self._terrain_service is None:
+            raise TerrainError("The DEM tools are not set up in this build.")
+        return self._terrain_service
+
+    # ------------------------------------------------------------- IDW interpolation
+    def interpolate_idw(self, points, field: str, params: IDWParamsDTO | None = None) -> IDWResultDTO:
+        return self._interpolation().interpolate_idw(points, field, params)
+
+    def save_interpolation(self, result: IDWResultDTO, path: str) -> str:
+        return self._interpolation().save_surface(result, path)
+
+    def inspect_points_csv(self, path: str):
+        return self._interpolation().inspect_points_csv(path)
+
+    def load_points_csv(self, path: str, lon_column: str = "", lat_column: str = ""):
+        return self._interpolation().load_points_csv(path, lon_column, lat_column)
+
+    # ------------------------------------------------------------- updating the app
+    def can_self_update(self) -> bool:
+        return self._updater.can_self_update()
+
+    def download_update(self, info, progress=None, cancelled=None):
+        return self._updater.download(info.download_url, info.latest_version, info.sha256, progress, cancelled)
+
+    def install_update(self, new_file) -> str:
+        return self._updater.install(new_file)
+
+    def app_executable(self) -> str:
+        return str(self._updater.executable)
+
+    def cleanup_after_update(self) -> None:
+        self._updater.cleanup()
+
+    # ------------------------------------------------------------- machine-learning prediction
+    def prediction_algorithms(self, task: str):
+        return self._prediction().algorithms(task)
+
+    def describe_prediction_input(self, path: str):
+        return self._prediction().describe(path)
+
+    def get_prediction_device(self, use_gpu: bool = True):
+        return self._prediction().device(use_gpu)
+
+    def run_prediction(self, request: PredictionRequestDTO,
+                       progress: PredictionProgress | None = None) -> PredictionResultDTO:
+        return self._prediction().run(request, progress)
+
+    def save_prediction(self, result: PredictionResultDTO, path: str, key: str = "") -> str:
+        return self._prediction().save(result, path, key)
+
+    def _prediction(self):
+        if self._prediction_service is None:
+            from backend.exceptions import PredictionError
+
+            raise PredictionError("Prediction is not set up in this build.")
+        return self._prediction_service
+
+    def _interpolation(self) -> IInterpolationService:
+        if self._interpolation_service is None:
+            raise InterpolationError("Interpolation is not set up in this build.")
+        return self._interpolation_service
+
+    # ------------------------------------------------------------- data catalog
+    def list_data_sources(self) -> list[CatalogSourceDTO]:
+        return self._catalog().list_sources()
+
+    def download_dataset(self, request: CatalogRequestDTO, dest_dir: str,
+                         on_progress=None) -> CatalogResultDTO:
+        return self._catalog().download(request, dest_dir, on_progress)
+
+    def _catalog(self) -> ICatalogService:
+        if self._catalog_service is None:
+            raise CatalogError("The data catalog is not set up in this build.")
+        return self._catalog_service
+
     # ------------------------------------------------------------- analysis (UC-06)
     def list_formulas(self) -> list[FormulaDTO]:
         return self._analysis().list_formulas()
@@ -389,6 +542,7 @@ class BusinessFacade(IBusinessFacade):
         return self._analysis().list_saved_results(project.analysis_dir)
 
     def prepare_explanation(self, result: ResultDTO) -> ExplanationRequestDTO:
+        self._user_service.require_pro()  # AI explanation needs Pro; checked before anything is saved
         project = self._require_project("the result is saved in the project before it is sent to Gemini.")
         if not result.saved:  # the GeoTIFF sent to Gemini is always the one kept in the project
             target = free_path(Path(project.analysis_dir) / Path(result.output_path).name)
@@ -396,6 +550,7 @@ class BusinessFacade(IBusinessFacade):
         return self._explanation().prepare(result)
 
     def explain_analysis_result(self, request: ExplanationRequestDTO) -> ExplanationDTO:
+        self._user_service.require_pro()
         project = self._require_project("the explanation is saved in the project's explanation folder.")
         return self._explanation().explain(request, project.explanation_dir)
 
