@@ -37,6 +37,13 @@ class GEERequestTooHeavyError(GEEError):
     """
 
 
+class ProRequiredError(GeeAssistError):
+    """The AI features (query assistant, AI explanation) need GEE-Assist Pro, and the user has none.
+
+    Administrators always have Pro; users buy it for a month at a time.
+    """
+
+
 class PlaceSearchError(GeeAssistError):
     """A city / region / country could not be looked up, or has no boundary to use as an AOI."""
 class MapError(GeeAssistError):

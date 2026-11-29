@@ -125,7 +125,7 @@ _EDITABLE = {
     "phone_number": "Click to change your phone number",
 }
 _ROWS = (("full_name", "Full name"), ("username", "Username"), ("email", "Email"), ("phone_number", "Phone"),
-         ("role", "Role"), ("provider", "Sign-in method"), ("created", "Member since"),
+         ("role", "Role"), ("plan", "Plan"), ("provider", "Sign-in method"), ("created", "Member since"),
          ("last_login", "Last sign-in"))
 
 
@@ -194,6 +194,13 @@ class AccountView(QFrame):
         photo_column.addWidget(self.photo, 0, Qt.AlignmentFlag.AlignHCenter)
         photo_column.addWidget(self.greeting)
         photo_column.addWidget(photo_hint)
+        # GEE-Assist Pro (the AI features): users buy it a month at a time; admins have it for life.
+        self.pro_button = QPushButton("Get Pro…", objectName="PrimaryButton")
+        self.pro_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pro_button.setMinimumHeight(40)
+        self.pro_button.setToolTip("Unlock the AI features: 99 PKR for 30 days by Easypaisa, JazzCash or SadaPay")
+        photo_column.addSpacing(6)
+        photo_column.addWidget(self.pro_button)
         photo_column.addStretch(1)
         photo_box = QWidget()
         photo_box.setFixedWidth(260)
@@ -259,6 +266,7 @@ class AccountView(QFrame):
         layout.addStretch(1)
         layout.addWidget(self.save_bar)
 
+        self.pro_button.clicked.connect(self.open_pro)
         self.photo.clicked.connect(self.show_photo_menu)
         self.change_photo_action.triggered.connect(self.choose_photo)
         self.remove_photo_action.triggered.connect(self.delete_photo)
@@ -280,6 +288,9 @@ class AccountView(QFrame):
         self._values["email"].setText(format_email(user))
         self._values["email"].setToolTip("Only an administrator can change your email address.")
         self._values["role"].setText("Administrator" if user.is_admin else "User")
+        self._values["plan"].setText(user.plan_text)
+        self.pro_button.setVisible(not user.is_admin)
+        self.pro_button.setText("Renew Pro…" if user.pro_expires_at is not None else "Get Pro…")
         self._values["provider"].setText(format_provider(user))
         self._values["created"].setText(format_date(user.created_at))
         self._values["last_login"].setText(format_date(user.last_login_at))
@@ -409,6 +420,16 @@ class AccountView(QFrame):
         self.set_user(user)
         self.banner.show_success(message)
         self.user_changed.emit(user)
+
+    # ------------------------------------------------------------- GEE-Assist Pro
+    def open_pro(self) -> None:
+        """How to pay for Pro, and the form to send the transaction ID for review."""
+        from frontend.views.pro_dialog import ProDialog  # late: it uses this module's format_date
+
+        dialog = ProDialog(self._facade, self)
+        dialog.pro_changed.connect(self._on_reloaded)
+        dialog.session_expired.connect(self.session_expired)
+        dialog.exec()
 
     # ------------------------------------------------------------- refresh
     def reload(self) -> None:

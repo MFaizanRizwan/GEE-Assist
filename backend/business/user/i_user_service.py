@@ -12,6 +12,7 @@ from backend.dto.user_dto import (
     UserPageDTO,
     VerificationStatusDTO,
 )
+from backend.dto.payment_dto import NewPaymentDTO, PaymentDTO, PaymentPageDTO, ProPlanDTO
 from backend.dto.validation_dto import ValidationDTO
 from backend.dto.version_dto import AppVersionDTO
 
@@ -136,3 +137,29 @@ class IUserService(ABC):
     @abstractmethod
     def remove_profile_photo(self) -> bool:
         """Remove the signed-in user's photo from this computer. False if there was none."""
+
+    # ------------------------------------------------------------- GEE-Assist Pro
+    @abstractmethod
+    def require_pro(self) -> UserDTO:
+        """The signed-in user if they have Pro (admins always do); else raises ProRequiredError.
+
+        Asks the server again when the saved status says no (an admin may just have approved a
+        payment) or is more than a few minutes old (so an ended Pro is not used for long)."""
+
+    @abstractmethod
+    def get_pro_plan(self) -> ProPlanDTO: ...
+
+    @abstractmethod
+    def submit_pro_payment(self, payment: NewPaymentDTO) -> ValidationDTO:
+        """Send a payment the user made for review. Field problems come back in ``errors``."""
+
+    @abstractmethod
+    def list_my_payments(self) -> list[PaymentDTO]: ...
+
+    @abstractmethod
+    def list_payments(self, status: str | None = None, skip: int = 0, limit: int = 50) -> PaymentPageDTO:
+        """Admins: payments to review (``status`` pending / approved / rejected, None for all)."""
+
+    @abstractmethod
+    def review_payment(self, payment_id: str, approve: bool, note: str | None = None) -> PaymentDTO:
+        """Admins: approve (the user's Pro is extended) or reject a pending payment."""

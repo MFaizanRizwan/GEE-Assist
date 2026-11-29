@@ -24,6 +24,7 @@ from backend.dto.version_dto import AppVersionDTO
 from backend.dto.analysis_dto import AnalysisOptionDTO, AnalysisRequestDTO, ComputeDeviceDTO, FormulaDTO
 from backend.dto.download_dto import JOB_COMPLETED, DatasetDTO
 from backend.dto.explanation_dto import ExplanationDTO, ExplanationRequestDTO
+from backend.dto.payment_dto import NewPaymentDTO, PaymentDTO, PaymentPageDTO, ProPlanDTO
 from backend.dto.map_dto import MapLayerDTO, RasterInfoDTO, RasterViewDTO, ViewPresetDTO
 from backend.dto.project_dto import AnalysisRecordDTO, ProjectDTO
 from backend.dto.report_dto import ExplanationFileDTO
@@ -207,7 +208,24 @@ class BusinessFacade(IBusinessFacade):
         return self._user_service.remove_profile_photo()
 
     # ------------------------------------------------------------- query input
+    # ------------------------------------------------------------- GEE-Assist Pro
+    def get_pro_plan(self) -> ProPlanDTO:
+        return self._user_service.get_pro_plan()
+
+    def submit_pro_payment(self, payment: NewPaymentDTO) -> ValidationDTO:
+        return self._user_service.submit_pro_payment(payment)
+
+    def list_my_payments(self) -> list[PaymentDTO]:
+        return self._user_service.list_my_payments()
+
+    def list_payments(self, status: str | None = None, skip: int = 0, limit: int = 50) -> PaymentPageDTO:
+        return self._user_service.list_payments(status, skip, limit)
+
+    def review_payment(self, payment_id: str, approve: bool, note: str | None = None) -> PaymentDTO:
+        return self._user_service.review_payment(payment_id, approve, note)
+
     def submit_query(self, text: str | None) -> FormDTO:
+        self._user_service.require_pro()  # the query assistant is an AI feature
         return self._request_service.submit_query(text)
 
     def submit_form(self, form: FormDTO) -> ValidationDTO:
@@ -524,6 +542,7 @@ class BusinessFacade(IBusinessFacade):
         return self._analysis().list_saved_results(project.analysis_dir)
 
     def prepare_explanation(self, result: ResultDTO) -> ExplanationRequestDTO:
+        self._user_service.require_pro()  # AI explanation needs Pro; checked before anything is saved
         project = self._require_project("the result is saved in the project before it is sent to Gemini.")
         if not result.saved:  # the GeoTIFF sent to Gemini is always the one kept in the project
             target = free_path(Path(project.analysis_dir) / Path(result.output_path).name)
@@ -531,6 +550,7 @@ class BusinessFacade(IBusinessFacade):
         return self._explanation().prepare(result)
 
     def explain_analysis_result(self, request: ExplanationRequestDTO) -> ExplanationDTO:
+        self._user_service.require_pro()
         project = self._require_project("the explanation is saved in the project's explanation folder.")
         return self._explanation().explain(request, project.explanation_dir)
 

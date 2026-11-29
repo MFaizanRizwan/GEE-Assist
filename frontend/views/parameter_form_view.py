@@ -47,7 +47,7 @@ from backend.config import (
 )
 from backend.dto import FormDTO, PlaceDTO, ValidationDTO
 from backend.config.limits import MAX_QUERY_LENGTH
-from backend.exceptions import GeeAssistError
+from backend.exceptions import GeeAssistError, ProRequiredError
 from frontend import form_theme as theme
 from frontend import layout_mode, palette, theming
 from frontend.aoi_geometry import (
@@ -1212,6 +1212,14 @@ class ParameterFormView(QWidget):
     def _on_query_failed(self, exc: Exception) -> None:
         self.assistant.set_busy(False)
         self.assistant.show_error(str(exc) if isinstance(exc, GeeAssistError) else "Something went wrong. Please try again.")
+        if isinstance(exc, ProRequiredError):
+            self.offer_pro(str(exc))
+
+    def offer_pro(self, reason: str) -> None:
+        """The query assistant needs GEE-Assist Pro: show how to get it."""
+        from frontend.views.pro_dialog import offer_pro
+
+        offer_pro(self, self._facade, reason)
 
     def apply_form(self, form: FormDTO) -> list[str]:
         """Put the values of ``form`` into the widgets. Returns the names of the parts filled.

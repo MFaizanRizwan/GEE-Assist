@@ -28,7 +28,7 @@ class FakeApi:
     def health(self):
         return True
 
-    def login(self, username, password):
+    def login(self, username, password, app_version=None):  # the app sends its version since 2a3e279
         self.calls.append(("login", username))
         return _login_response()
 

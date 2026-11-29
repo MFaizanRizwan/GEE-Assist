@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
 from backend.business.facade import IBusinessFacade
 from backend.dto.explanation_dto import ExplanationDTO, ExplanationRequestDTO, RasterMetadataDTO
 from backend.dto.result_dto import ResultDTO
-from backend.exceptions import GeeAssistError
+from backend.exceptions import GeeAssistError, ProRequiredError
 from frontend import layout_mode, palette, theme, theming
 from frontend.widgets.earth_loader import EarthLoader
 from frontend.widgets.layer_meaning import meaning
@@ -263,6 +263,14 @@ class ExplanationView(QWidget):
         self._set_busy(False)
         self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else
                                f"The explanation could not be made: {exc}")
+        if isinstance(exc, ProRequiredError):
+            self.offer_pro(str(exc))
+
+    def offer_pro(self, reason: str) -> None:
+        """AI explanations need GEE-Assist Pro: show how to get it (Explain again works once it is on)."""
+        from frontend.views.pro_dialog import offer_pro
+
+        offer_pro(self, self._facade, reason)
 
     # ------------------------------------------------------------- actions
     def copy_explanation(self) -> None:

@@ -182,7 +182,7 @@ class ProfileButton(QFrame):
     def set_user(self, user: UserDTO, photo: bytes | None = None) -> None:
         self.avatar.set_user(user, photo)
         self.name.setText(user.full_name)
-        self.role.setText("Administrator" if user.is_admin else "User")
+        self.role.setText("Administrator · Pro" if user.is_admin else ("User · Pro" if user.has_pro else "User"))
 
     def set_compact(self, compact: bool) -> None:
         self.details.setVisible(not compact)

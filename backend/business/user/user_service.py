@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ from backend.auth_exceptions import (
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
+    ServerUnavailableError,
     SessionExpiredError,
 )
 from backend.business.user.i_user_service import IUserService
@@ -41,14 +43,48 @@ from backend.dto.user_dto import (
     UserPageDTO,
     VerificationStatusDTO,
 )
+from backend.dto.payment_dto import (
+    DEFAULT_METHODS,
+    NewPaymentDTO,
+    PaymentDTO,
+    PaymentPageDTO,
+    ProPlanDTO,
+)
 from backend.dto.validation_dto import ValidationDTO
 from backend.dto.version_dto import AppVersionDTO
+from backend.exceptions import ProRequiredError
 
 # Default length of a "Keep me signed in" session (Options > Settings, or SESSION_DURATION in .env).
 DEFAULT_SESSION_DURATION = 7 * 24 * 3600
 
 ROLES = ("user", "admin")
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
+# GEE-Assist Pro. The server holds the real price and status; these word the messages.
+PRO_PRICE_PKR = 99
+PRO_DURATION_DAYS = 30
+# A "you have Pro" answer from the server is trusted this long before the AI features ask again.
+PRO_RECHECK_SECONDS = 10 * 60
+_PK_MOBILE = re.compile(r"^(?:\+?92|0)(3\d{9})$")
+_TRANSACTION_ID = re.compile(r"^[A-Z0-9]{6,32}$")
+
+
+def normalize_pk_mobile(value: str) -> str | None:
+    """03001234567 / 923001234567 / +92 300 1234567 -> +923001234567; None if it is not a Pakistani mobile."""
+    match = _PK_MOBILE.fullmatch(re.sub(r"[\s\-()]", "", value or ""))
+    return "+92" + match.group(1) if match else None
+
+
+def normalize_transaction_id(value: str) -> str:
+    return re.sub(r"[\s\-]", "", value or "").upper()
+
+
+def pro_required_message(user: UserDTO) -> str:
+    offer = f"GEE-Assist Pro costs {PRO_PRICE_PKR} PKR for {PRO_DURATION_DAYS} days (Easypaisa, JazzCash or SadaPay)."
+    if user.pro_expires_at is not None:
+        day = user.pro_expires_at.astimezone().strftime("%d %b %Y")
+        return f"Your GEE-Assist Pro ended on {day}. Renew it to use the AI features again. {offer}"
+    return f"The AI features are part of GEE-Assist Pro. {offer}"
 PHOTO_FORMATS = "PNG, JPEG, GIF, BMP or WebP"
 
 
@@ -88,7 +124,9 @@ class UserService(IUserService):
         self._data_facade = data_facade
         self._session_duration = session_duration
         self._wall_clock = wall_clock
+        self._clock = clock
         self._user: UserDTO | None = None
+        self._user_loaded_at = float("-inf")  # ``clock`` time the server last told us about the user
 
     # ------------------------------------------------------------- server
     def is_server_available(self) -> bool:
@@ -152,13 +190,18 @@ class UserService(IUserService):
                 return None
             raise
         self._session.start(tokens, remember=True)
-        self._user = user
+        self._set_user(user)
         return user
 
     def reload_current_user(self) -> UserDTO:
         user = UserDTO.from_api(self._session.authorized(self._api.me))
-        self._user = user
+        self._set_user(user)
         return user
+
+    def _set_user(self, user: UserDTO) -> None:
+        """Keep ``user`` as the server just described them."""
+        self._user = user
+        self._user_loaded_at = self._clock()
 
     def get_session_info(self) -> SessionInfoDTO:
         signed_in = self.current_user is not None
@@ -338,7 +381,7 @@ class UserService(IUserService):
         if saved is None:
             return result
         if is_self:
-            self._user = saved
+            self._set_user(saved)
             result.message = "Your details were saved."
         else:
             result.message = f"{saved.full_name}'s details were saved."
@@ -404,6 +447,68 @@ class UserService(IUserService):
     def remove_profile_photo(self) -> bool:
         return self._data().delete_profile_photo(self._require_user().id)
 
+    # ------------------------------------------------------------- GEE-Assist Pro
+    def require_pro(self) -> UserDTO:
+        user = self._require_user()
+        fresh = self._clock() - self._user_loaded_at < PRO_RECHECK_SECONDS
+        if user.has_pro and fresh:
+            return user
+        try:
+            user = self.reload_current_user()  # the server's word: approvals and ended Pro both show here
+        except ServerUnavailableError:
+            if user.has_pro:  # not reachable right now: the saved end date still holds
+                return user
+            raise
+        if user.has_pro:
+            return user
+        raise ProRequiredError(pro_required_message(user))
+
+    def get_pro_plan(self) -> ProPlanDTO:
+        self._require_user()
+        return ProPlanDTO.from_api(self._session.authorized(self._api.pro_plan))
+
+    def submit_pro_payment(self, payment: NewPaymentDTO) -> ValidationDTO:
+        user = self._require_user()
+        result = ValidationDTO()
+        if user.is_admin:
+            result.add_error("form", "Administrators already have lifetime Pro.")
+            return result
+        sender = normalize_pk_mobile(payment.sender_number)
+        tid = normalize_transaction_id(payment.transaction_id)
+        if payment.method not in dict(DEFAULT_METHODS):
+            result.add_error("method", "Choose Easypaisa, JazzCash or SadaPay.")
+        if sender is None:
+            result.add_error("sender_number", "Enter the Pakistani mobile number you paid from, e.g. 03001234567")
+        if not _TRANSACTION_ID.fullmatch(tid):
+            result.add_error("transaction_id", "Enter the transaction ID (TID) from the payment SMS: 6-32 letters or digits")
+        if not result.is_valid:
+            return result
+        cleaned = NewPaymentDTO(method=payment.method, sender_number=sender, transaction_id=tid)
+        saved = self._save_or_collect_errors(
+            result, lambda: self._session.authorized(lambda token: self._api.submit_payment(token, cleaned.to_api()))
+        )
+        if saved is not None:
+            result.message = ("Payment sent for review. Pro is switched on as soon as an administrator "
+                              "confirms it, usually within a few hours.")
+        return result
+
+    def list_my_payments(self) -> list[PaymentDTO]:
+        self._require_user()
+        return PaymentPageDTO.from_api(self._session.authorized(self._api.my_payments)).items
+
+    def list_payments(self, status: str | None = None, skip: int = 0, limit: int = 50) -> PaymentPageDTO:
+        self._require_admin()
+        return PaymentPageDTO.from_api(
+            self._session.authorized(lambda token: self._api.list_payments(token, status, skip, limit))
+        )
+
+    def review_payment(self, payment_id: str, approve: bool, note: str | None = None) -> PaymentDTO:
+        self._require_admin()
+        note = (note or "").strip() or None
+        return PaymentDTO.from_api(
+            self._session.authorized(lambda token: self._api.review_payment(token, payment_id, approve, note))
+        )
+
     # ------------------------------------------------------------- helpers
     def _data(self) -> IDataFacade:
         if self._data_facade is None:
@@ -438,7 +543,7 @@ class UserService(IUserService):
     def _start_session(self, login_response: dict[str, Any], remember: bool) -> UserDTO:
         user = UserDTO.from_api(login_response["user"])
         self._session.start(login_response, remember)
-        self._user = user
+        self._set_user(user)
         if remember:
             # Counted from this sign-in; refreshing tokens later does not extend it.
             self._store.save_expiry(self._wall_clock() + self._session_duration)

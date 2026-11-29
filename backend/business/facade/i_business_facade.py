@@ -25,6 +25,7 @@ from backend.dto.prediction_dto import (
     RasterBandsDTO,
 )
 from backend.dto.catalog_dto import CatalogRequestDTO, CatalogResultDTO, CatalogSourceDTO
+from backend.dto.payment_dto import NewPaymentDTO, PaymentDTO, PaymentPageDTO, ProPlanDTO
 from backend.dto.user_dto import (
     GoogleSignInDTO,
     NewUserDTO,
@@ -147,9 +148,27 @@ class IBusinessFacade(ABC):
     @abstractmethod
     def remove_profile_photo(self) -> bool: ...
 
+    # ------------------------------------------------------------- GEE-Assist Pro
+    @abstractmethod
+    def get_pro_plan(self) -> ProPlanDTO:
+        """The Pro price, the mobile account to pay, and the signed-in user's Pro status."""
+
+    @abstractmethod
+    def submit_pro_payment(self, payment: NewPaymentDTO) -> ValidationDTO: ...
+
+    @abstractmethod
+    def list_my_payments(self) -> list[PaymentDTO]: ...
+
+    @abstractmethod
+    def list_payments(self, status: str | None = None, skip: int = 0, limit: int = 50) -> PaymentPageDTO: ...
+
+    @abstractmethod
+    def review_payment(self, payment_id: str, approve: bool, note: str | None = None) -> PaymentDTO: ...
+
     # ------------------------------------------------------------- query input
     @abstractmethod
-    def submit_query(self, text: str | None) -> FormDTO: ...
+    def submit_query(self, text: str | None) -> FormDTO:
+        """Fill the form from a natural-language request (AI: needs Pro, else ProRequiredError)."""
 
     @abstractmethod
     def submit_form(self, form: FormDTO) -> ValidationDTO: ...

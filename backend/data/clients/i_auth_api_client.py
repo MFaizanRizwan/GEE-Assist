@@ -81,6 +81,31 @@ class IAuthApiClient(ABC):
     ) -> dict[str, Any]:
         """PUT /users/{user_id}/password - ``current_password`` is required for your own account."""
 
+    # ------------------------------------------------------------- GEE-Assist Pro
+    @abstractmethod
+    def pro_plan(self, access_token: str) -> dict[str, Any]:
+        """GET /payments/plan - price, the account to pay, and your own Pro status."""
+
+    @abstractmethod
+    def submit_payment(self, access_token: str, payload: dict[str, str]) -> dict[str, Any]:
+        """POST /payments - a payment the user made, for an admin to review."""
+
+    @abstractmethod
+    def my_payments(self, access_token: str, skip: int = 0, limit: int = 20) -> dict[str, Any]:
+        """GET /payments/me"""
+
+    @abstractmethod
+    def list_payments(
+        self, access_token: str, status: str | None = None, skip: int = 0, limit: int = 50
+    ) -> dict[str, Any]:
+        """GET /admin/payments"""
+
+    @abstractmethod
+    def review_payment(
+        self, access_token: str, payment_id: str, approve: bool, note: str | None = None
+    ) -> dict[str, Any]:
+        """PATCH /admin/payments/{payment_id} - approving extends the user's Pro."""
+
     # ------------------------------------------------------------------- admin
     @abstractmethod
     def create_user(self, access_token: str, payload: dict[str, Any]) -> dict[str, Any]:
