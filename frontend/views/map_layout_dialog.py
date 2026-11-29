@@ -94,6 +94,7 @@ class MapLayoutSpec:
     # extra vector layers over the surface (rivers, roads, places…), bottom first:
     # [(kind, [part, ...], colour)] with kind "polygon", "polyline", "point" or "multipoint"
     overlays: list = field(default_factory=list)
+    overlay_clip: bool = False   # draw them only inside the selected areas (selected_rings)
 
 
 def ground_size(extent, geographic: bool) -> tuple[float, float]:
@@ -324,6 +325,8 @@ class MapFrameItem(QGraphicsItem):
         painter.drawImage(self.rect_of(self.spec.extent), self.spec.image)
         if self.show_overlays and self._overlay_shapes:   # over the surface, under the boundaries
             painter.save()
+            if self.spec.overlay_clip and not self._selected_path.isEmpty():
+                painter.setClipPath(self._selected_path, Qt.ClipOperation.IntersectClip)
             self._paint_overlays(painter)
             painter.restore()
         if self.show_boundaries and not self._boundary_path.isEmpty():

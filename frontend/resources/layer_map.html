@@ -43,8 +43,51 @@
   // boundaries and points. Their canvas takes no clicks: Ctrl+click must reach the areas.
   map.createPane('overlays');  map.getPane('overlays').style.zIndex = 415;
   map.getPane('overlays').style.pointerEvents = 'none';
-  var overlayRenderer = L.canvas({ pane: 'overlays', padding: 0.3 });
+  // With overlayClip on, the extra layers are drawn only inside the selected areas (e.g. a
+  // country's rivers, only within the chosen district): the canvas is clipped to their outlines.
+  var overlayClip = false;
+  function clipToSelectedAreas(ctx, map) {
+    var any = false;
+    ctx.beginPath();
+    if (boundaries) boundaries.eachLayer(function (layer) {
+      if (!selected[layer.feature.properties.index]) return;
+      var geometry = layer.feature.geometry;
+      var polygons = geometry.type === 'MultiPolygon' ? geometry.coordinates
+                   : geometry.type === 'Polygon' ? [geometry.coordinates] : [];
+      polygons.forEach(function (polygon) {
+        polygon.forEach(function (ring) {
+          ring.forEach(function (lonLat, i) {
+            var p = map.latLngToLayerPoint([lonLat[1], lonLat[0]]);
+            if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+          });
+          ctx.closePath();
+          any = true;
+        });
+      });
+    });
+    if (any) ctx.clip('evenodd');
+    return any;
+  }
+  var ClipCanvas = (L.Canvas && L.Canvas.extend) ? L.Canvas.extend({
+    _draw: function () {
+      if (!overlayClip || !this._map) return L.Canvas.prototype._draw.call(this);
+      this._ctx.save();
+      if (clipToSelectedAreas(this._ctx, this._map)) L.Canvas.prototype._draw.call(this);
+      this._ctx.restore();
+    }
+  }) : null;
+  var overlayRenderer = ClipCanvas ? new ClipCanvas({ pane: 'overlays', padding: 0.3 })
+                                   : L.canvas({ pane: 'overlays', padding: 0.3 });
   var overlays = {};            // index -> { layer, visible }
+
+  function redrawOverlays() {   // the clip changed: draw the extra layers again
+    if (overlayRenderer && overlayRenderer._redraw && overlayRenderer._map) {
+      overlayRenderer._redrawBounds = null;
+      overlayRenderer._redraw();
+    }
+  }
+
+  function setOverlayClip(on) { overlayClip = !!on; redrawOverlays(); }
   map.createPane('vectors');  map.getPane('vectors').style.zIndex = 420;
   map.getPane('surface').style.pointerEvents = 'none';
   var vectorRenderer = L.canvas({ pane: 'vectors', padding: 0.3 });
@@ -226,6 +269,7 @@
     selected = {};
     indices.forEach(function (i) { selected[i] = true; });
     restyle();
+    redrawOverlays();
   }
 
   function setOtherAreasVisible(on) {

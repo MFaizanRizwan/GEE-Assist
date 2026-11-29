@@ -137,6 +137,7 @@ class IdwView(QWidget):
         self.overlay_colours: list[str] = []
         self.overlay_toggles: list[ToggleSwitch] = []
         self._overlay_queue: list[str] = []
+        self._overlay_clip = False            # the added layers are drawn only inside the selected areas
         self._rgba: np.ndarray | None = None  # the surface as coloured now
         self._legend: tuple = ()              # ("scale", colours, low, high) or ("classes", rows)
 
@@ -377,13 +378,17 @@ class IdwView(QWidget):
         for key, label, tip in (
                 ("other_areas", "Other areas' boundaries", "Off: only the selected area's outline is drawn"),
                 ("outside_points", "Points outside the selected area",
-                 "Off: only the sample points inside the selected area are shown (IDW still uses all of them)")):
+                 "Off: only the sample points inside the selected area are shown (IDW still uses all of them)"),
+                ("whole_overlays", "Added layers outside the selected areas",
+                 "Off: the added layers (rivers, roads…) are shown only inside the selected areas, cut at their "
+                 "boundary. Turning “Other areas' boundaries” off turns this off too; turn it on to see them whole")):
             toggle = ToggleSwitch(label)
             toggle.setChecked(True)
             toggle.setToolTip(tip)
             self.focus_toggles[key] = toggle
             layers.addWidget(toggle)
         self.focus_toggles["other_areas"].toggled.connect(self._on_other_areas)
+        self.focus_toggles["whole_overlays"].toggled.connect(lambda *_: self._update_overlay_clip())
         # ---- how the boundaries are drawn: outlines, or every area filled in one colour
         self.boundary_style_box = QComboBox()
         self.boundary_style_box.addItem("Outlines", "outline")
@@ -703,7 +708,22 @@ class IdwView(QWidget):
                                    self.result.width, keep_view=True)
 
     def _on_other_areas(self, on: bool) -> None:
+        if not on:   # only the selected areas: the added layers follow, until shown whole again
+            self.focus_toggles["whole_overlays"].setChecked(False)
+        self._update_overlay_clip()
         self.world.set_other_areas_visible(on)
+
+    def overlays_clipped(self) -> bool:
+        """The added layers are cut to the selected areas: some are selected, and the added layers
+        are not to be shown whole."""
+        return (self._boundary is not None and bool(self.selected)
+                and not self.focus_toggles["whole_overlays"].isChecked())
+
+    def _update_overlay_clip(self) -> None:
+        clip = self.overlays_clipped()
+        if clip != self._overlay_clip:   # only when it changes: the map redraws the layers for it
+            self._overlay_clip = clip
+            self.world.set_overlay_clip(clip)
 
     # ---- boundary style
     def _apply_boundary_style(self) -> None:
@@ -890,6 +910,7 @@ class IdwView(QWidget):
         self.world.set_selection(self.selected)
         self._update_selection_label()
         self._points_changed()
+        self._update_overlay_clip()
 
     def selected_names(self) -> list[str]:
         return [self._area_name(i) for i in sorted(self.selected)] if self._boundary is not None else []
@@ -1081,6 +1102,7 @@ class IdwView(QWidget):
             # the extra vector layers shown on the map (rivers, roads…), bottom first
             overlays=[(layer.kind, [list(part) for feature in layer.features for part in feature.parts
                                     if len(part)], colour) for layer, colour in self.visible_overlays()],
+            overlay_clip=self.overlays_clipped(),   # cut to the selected areas, as on the map
             # the one-colour fill, when the map draws the areas that way
             fill_colour=self.fill_colour if self.boundary_style_box.currentData() == "filled" else "",
             fill_opacity=self.fill_opacity.value() / 100)

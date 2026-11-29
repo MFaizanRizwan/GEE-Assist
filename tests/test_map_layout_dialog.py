@@ -232,3 +232,28 @@ def test_a_long_title_wraps_inside_the_page_and_its_box_can_be_made_narrower_and
     dialog.title_edit.setText("pH")                                                  # edited: still wraps
     assert title.textWidth() == pytest.approx(narrowed.width(), abs=2)
     dialog.deleteLater()
+
+
+def test_the_pdf_cuts_the_added_layers_to_the_selected_areas(tmp_path):
+    pymupdf = pytest.importorskip("pymupdf")
+    west = [(73.0, 31.3), (73.0, 31.6), (73.15, 31.6), (73.15, 31.3), (73.0, 31.3)]
+    east = [(73.15, 31.3), (73.15, 31.6), (73.3, 31.6), (73.3, 31.3), (73.15, 31.3)]
+    spec = _spec(context=False)
+    spec.image.fill(0xFFFFFFFF)                                   # a white surface: only the river shows
+    spec.boundary_rings, spec.selected_rings, spec.points = [west, east], [east], []
+    spec.overlays = [("polyline", [[(73.02, 31.45), (73.28, 31.45)]], "#0000FF")]   # across both
+    spec.overlay_clip = True
+    dialog = MapLayoutDialog(spec)
+    for key in ("legend", "north", "scale", "title", "note", "boundaries"):
+        dialog.toggles[key].setChecked(False)
+    page_ = pymupdf.open(dialog.export(str(tmp_path / "cut.pdf")))[0]
+    pix = page_.get_pixmap(dpi=144)
+
+    def colour(lon):
+        point = dialog.frame_item.to_page(lon, 31.45)
+        return pix.pixel(int(point.x() * pix.width / page_.rect.width), int(point.y() * pix.height / page_.rect.height))
+
+    inside, outside = colour(73.22), colour(73.08)
+    assert inside[2] > inside[0] + 60                              # the river inside East
+    assert outside[0] > 200 and outside[2] > 200 and abs(outside[0] - outside[2]) < 30   # none in West
+    dialog.deleteLater()

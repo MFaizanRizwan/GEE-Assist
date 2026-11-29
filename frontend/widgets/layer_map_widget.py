@@ -154,6 +154,10 @@ class LayerMapWidget(QWidget):
         self._run(f"setOverlayVisible({int(index)}, {'true' if on else 'false'})",
                   remember=f"overlay_visible:{int(index):03d}")
 
+    def set_overlay_clip(self, on: bool) -> None:
+        """Draw the extra layers only inside the selected areas (on), or whole (off)."""
+        self._run(f"setOverlayClip({'true' if on else 'false'})", remember="overlay_clip")
+
     def clear_overlays(self) -> None:
         for key in [k for k in self._state if k.startswith("overlay")]:
             del self._state[key]
@@ -193,7 +197,7 @@ class LayerMapWidget(QWidget):
         """The page (re)loaded: re-apply the state in drawing order, then anything still queued."""
         self._ready = True
         order = ["basemap", "surface", "opacity", "boundaries", "boundary_style", "selection", "others",
-                 "points"] + \
+                 "points", "overlay_clip"] + \
             [f"visible:{name}" for name in LAYERS] + ["view"]
         scripts = [self._state[key] for key in order if key in self._state]
         # the extra layers in their order, each then shown or hidden

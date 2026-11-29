@@ -450,3 +450,28 @@ def test_the_pdf_draws_the_added_layers_over_the_surface(tmp_path):
     plain = colour_at(dialog.export(str(tmp_path / "without.pdf")))
     assert plain[0] > plain[2]                          # only the surface
     dialog.deleteLater()
+
+
+def test_hiding_the_other_areas_cuts_the_added_layers_to_the_selected_areas(page, tmp_path):
+    """Country on layer 1, rivers on layer 2: with only the chosen district kept, only its rivers show,
+    until the added layers are shown whole again."""
+    page.load_boundaries(str(_districts(tmp_path)))
+    page.load_overlay(str(_river(tmp_path)))
+    assert not page.overlays_clipped()                          # everything shows at first
+    page.set_selection({1})                                     # East
+    assert not page.overlays_clipped()                          # the other areas still show: whole rivers
+
+    page.focus_toggles["other_areas"].setChecked(False)         # keep only East
+    assert not page.focus_toggles["whole_overlays"].isChecked()
+    assert page.overlays_clipped() and "setOverlayClip(true)" in page.world.sent
+
+    page.load(str(write_points(tmp_path / "wells.shp")))
+    page.run()
+    assert page.layout_spec().overlay_clip                       # the PDF cuts them the same way
+
+    page.focus_toggles["whole_overlays"].setChecked(True)       # show the full layer 2 again
+    assert not page.overlays_clipped() and page.world.sent[-1] == "setOverlayClip(false)"
+    assert not page.layout_spec().overlay_clip
+    page.focus_toggles["whole_overlays"].setChecked(False)
+    page.set_selection(set())                                   # nothing selected: nothing to cut to
+    assert not page.overlays_clipped() and page.world.sent[-1] == "setOverlayClip(false)"
