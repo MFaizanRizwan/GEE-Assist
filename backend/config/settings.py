@@ -74,6 +74,21 @@ def _session_duration() -> float:
         return Settings.session_duration
 
 
+# The website address an administrator saved in Options > Settings ("" = none saved).
+_saved_web_app_url = ""
+
+
+def set_web_app_url(url: str) -> None:
+    """Use ``url`` for the website from now on; "" goes back to WEB_APP_URL / the default."""
+    global _saved_web_app_url
+    _saved_web_app_url = (url or "").strip().rstrip("/")
+
+
+def web_app_url() -> str:
+    """The website address in use: an admin's saved one, else WEB_APP_URL in .env, else the default."""
+    return _saved_web_app_url or get_settings().web_app_url
+
+
 @lru_cache
 def get_settings() -> Settings:
     if load_dotenv is not None:

@@ -46,6 +46,18 @@ def session_error(seconds: float) -> str | None:
     return None
 
 
+def web_app_url_error(value: str) -> str | None:
+    """Empty is fine (the default address is used); otherwise a full http(s) address."""
+    url = value.strip()
+    if not url:
+        return None
+    if any(c.isspace() for c in url):
+        return "A web address has no spaces"
+    if not re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d+)?(/\S*)?", url):
+        return "Enter the full address, starting with https:// (e.g. https://gee-assist-web.vercel.app)"
+    return None
+
+
 def key_hint(key: str) -> str:
     """The last few characters, to recognise a saved key without showing it."""
     return f"…{key[-4:]}" if len(key) >= 8 else ""

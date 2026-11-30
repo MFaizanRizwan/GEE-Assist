@@ -13,7 +13,7 @@ from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from backend.config.settings import get_settings
+from backend.config.settings import web_app_url
 from frontend import theme
 from frontend import theming
 
@@ -45,7 +45,7 @@ def community_url(tab: str, base_url: str | None = None) -> str:
     """The website's community page opened on ``tab`` ("rate", "feedback" or "suggest")."""
     if tab not in CHOICES:
         raise ValueError(f"Unknown community tab {tab!r}")
-    base = (base_url if base_url is not None else get_settings().web_app_url).rstrip("/")
+    base = (base_url if base_url is not None else web_app_url()).rstrip("/")
     return f"{base}/community?tab={tab}"
 
 

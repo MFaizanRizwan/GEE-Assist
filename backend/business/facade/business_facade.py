@@ -133,6 +133,12 @@ class BusinessFacade(IBusinessFacade):
         return self._settings().get_settings()
 
     def save_app_settings(self, update: AppSettingsUpdateDTO) -> ValidationDTO:
+        if update.web_app_url is not None:
+            user = self._user_service.current_user
+            if user is None or not user.is_admin:
+                result = ValidationDTO()
+                result.add_error("web_app_url", "Only administrators can change the website address.")
+                return result
         return self._settings().save_settings(update)
 
     def _settings(self) -> ISettingsService:

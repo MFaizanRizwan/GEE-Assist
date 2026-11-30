@@ -26,11 +26,13 @@ class SettingsStoreError(Exception):
 class ISettingsStore(ABC):
     @abstractmethod
     def load(self) -> dict[str, Any]:
-        """The saved values: any of "gee_project", "gemini_api_key", "session_duration" (missing = never saved)."""
+        """The saved values: any of "gee_project", "gemini_api_key", "session_duration", "web_app_url"
+        (missing = never saved)."""
 
     @abstractmethod
-    def save(self, gee_project: str, session_duration: float, gemini_api_key: str | None = None) -> None:
-        """Save the values; ``gemini_api_key`` None keeps the saved key."""
+    def save(self, gee_project: str, session_duration: float, gemini_api_key: str | None = None,
+             web_app_url: str = "") -> None:
+        """Save the values; ``gemini_api_key`` None keeps the saved key; ``web_app_url`` "" = the default."""
 
 
 class LocalSettingsStore(ISettingsStore):
@@ -47,6 +49,8 @@ class LocalSettingsStore(ISettingsStore):
                     values["gee_project"] = data["gee_project"]
                 if isinstance(data.get("session_duration"), (int, float)) and data["session_duration"] > 0:
                     values["session_duration"] = float(data["session_duration"])
+                if isinstance(data.get("web_app_url"), str) and data["web_app_url"].strip():
+                    values["web_app_url"] = data["web_app_url"].strip()
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
@@ -56,13 +60,16 @@ class LocalSettingsStore(ISettingsStore):
             values["gemini_api_key"] = key
         return values
 
-    def save(self, gee_project: str, session_duration: float, gemini_api_key: str | None = None) -> None:
+    def save(self, gee_project: str, session_duration: float, gemini_api_key: str | None = None,
+             web_app_url: str = "") -> None:
         if gemini_api_key is not None:
             self._set_key(gemini_api_key)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self._path.with_name(self._path.name + ".tmp")
-        temporary.write_text(json.dumps({"gee_project": gee_project, "session_duration": session_duration},
-                                        indent=2), encoding="utf-8")
+        values: dict[str, Any] = {"gee_project": gee_project, "session_duration": session_duration}
+        if web_app_url:
+            values["web_app_url"] = web_app_url
+        temporary.write_text(json.dumps(values, indent=2), encoding="utf-8")
         os.replace(temporary, self._path)
 
     # ------------------------------------------------------------- credential store
@@ -95,7 +102,12 @@ class MemorySettingsStore(ISettingsStore):
     def load(self) -> dict[str, Any]:
         return dict(self.values)
 
-    def save(self, gee_project: str, session_duration: float, gemini_api_key: str | None = None) -> None:
+    def save(self, gee_project: str, session_duration: float, gemini_api_key: str | None = None,
+             web_app_url: str = "") -> None:
         self.values.update(gee_project=gee_project, session_duration=session_duration)
         if gemini_api_key is not None:
             self.values["gemini_api_key"] = gemini_api_key
+        if web_app_url:
+            self.values["web_app_url"] = web_app_url
+        else:
+            self.values.pop("web_app_url", None)

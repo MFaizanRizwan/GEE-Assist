@@ -27,11 +27,17 @@ def app():
 class Facade:
     """The settings part of the business facade, on a real SettingsService."""
 
-    def __init__(self, saved=None):
+    def __init__(self, saved=None, role="user"):
         from unittest.mock import MagicMock
+
+        from backend.dto.user_dto import UserDTO
 
         self.data = MagicMock()
         self.service = SettingsService(MemorySettingsStore(saved), self.data)
+        self.user = UserDTO(id="u1", username="ayesha", full_name="Ayesha Khan", role=role)
+
+    def get_current_user(self):
+        return self.user
 
     def get_app_settings(self):
         return self.service.get_settings()

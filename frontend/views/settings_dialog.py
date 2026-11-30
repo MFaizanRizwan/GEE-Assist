@@ -172,6 +172,16 @@ class SettingsDialog(QDialog):
         self.session_error = QLabel(objectName="FieldError")
         self.session_error.hide()
 
+        # Administrators only: the GEE-Assist website opened for ratings, feedback and suggestions.
+        user = facade.get_current_user()
+        self.is_admin = bool(user is not None and getattr(user, "is_admin", False) is True)
+        default_url = settings.default_web_app_url or "https://gee-assist-web.vercel.app"
+        self.web_field = FormField("Website address (administrators)", default_url,
+                                   "Opened to rate the app, send feedback or suggest a feature. "
+                                   f"Leave empty for the default ({default_url}).")
+        self.web_field.set_text(settings.web_app_url)
+        self.web_field.setVisible(self.is_admin)
+
         self.save_button = BusyButton("Save and continue" if first_run else "Save", "Saving…")
         self.save_button.setDefault(True)
         self.other_button = QPushButton("Sign out" if first_run else "Cancel", objectName="SecondaryButton")
@@ -204,6 +214,9 @@ class SettingsDialog(QDialog):
         form.addWidget(self.session_box)
         form.addWidget(session_hint)
         form.addWidget(self.session_error)
+        if self.is_admin:
+            form.addSpacing(6)
+            form.addWidget(self.web_field)
         form.addStretch(1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -224,6 +237,8 @@ class SettingsDialog(QDialog):
             help_steps.toggled.connect(self.fit_to_screen)
 
         self.fields = {"gee_project": self.project_field, "gemini_api_key": self.key_field}
+        if self.is_admin:
+            self.fields["web_app_url"] = self.web_field
         for field in self.fields.values():
             field.input.returnPressed.connect(self.save)
         self.save_button.clicked.connect(self.save)
@@ -247,7 +262,8 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------- saving
     def entered_settings(self) -> AppSettingsUpdateDTO:
         return AppSettingsUpdateDTO(gee_project=self.project_field.text(), gemini_api_key=self.key_field.text(),
-                                    session_duration=float(self.session_box.currentData()))
+                                    session_duration=float(self.session_box.currentData()),
+                                    web_app_url=self.web_field.text() if self.is_admin else None)
 
     def save(self) -> None:
         if not self.save_button.isEnabled():

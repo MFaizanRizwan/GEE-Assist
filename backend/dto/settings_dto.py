@@ -3,7 +3,7 @@ their Gemini API key and how long "Keep me signed in" lasts."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,9 @@ class AppSettingsDTO:
     gemini_key_set: bool = False
     gemini_key_hint: str = ""                   # its last characters, e.g. "…x7Qa", to recognise it
     session_duration: float = 7 * 24 * 3600     # seconds
+    web_app_url: str = ""                       # the address an admin saved; "" = the default is used
+    # what is used when none is saved (WEB_APP_URL / built in): a fact, not a setting, so not compared
+    default_web_app_url: str = field(default="", compare=False)
 
     @property
     def missing(self) -> list[str]:
@@ -29,3 +32,5 @@ class AppSettingsUpdateDTO:
     gee_project: str
     gemini_api_key: str = ""
     session_duration: float = 7 * 24 * 3600
+    # Administrators only: the website address ("" = back to the default). None leaves it unchanged.
+    web_app_url: str | None = None
