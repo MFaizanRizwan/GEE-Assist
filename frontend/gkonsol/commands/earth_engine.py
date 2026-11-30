@@ -48,7 +48,9 @@ def print_checks(ctx: Context, checks: Sequence[CheckDTO]) -> None:
 
 def _about_signing_in(check: CheckDTO) -> bool:
     about = f"{check.name} {check.detail} {check.hint}".lower()
-    return "sign-in" in check.name.lower() or "earthengine authenticate" in about
+    if "gee login" in about:  # the message already says how
+        return False
+    return "sign-in" in check.name.lower() or "not signed in" in about or "earthengine authenticate" in about
 
 
 def _summary(ctx: Context, checks: Sequence[CheckDTO]) -> None:

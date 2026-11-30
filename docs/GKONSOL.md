@@ -453,9 +453,9 @@ Checking the Earth Engine set-up step by step…
 ✓ Earth Engine library         earthengine-api 1.7.48
 ✓ Cloud project  my-gee-project
 ! Sign-in on this computer     No saved Earth Engine sign-in at C:\Users\you\.config\earthengine\credentials; other Google credentials are tried.
-  → Sign in to Earth Engine on this computer (earthengine authenticate).
+  → Sign in to Earth Engine on this computer: Terminal → Sign in to Earth Engine… in the menu bar (or type 'gee login' in the terminal).
   → Sign in from here: gee login
-✗ Connection                   Earth Engine is not signed in on this computer. Run `earthengine authenticate` once, then try again.  (1204 ms)
+✗ Connection                   Earth Engine is not signed in on this computer. Sign in once with Terminal → Sign in to Earth Engine… in the menu bar (or type 'gee login' in the terminal), then try again.  (1204 ms)
   → Sign in from here: gee login
 – Test request                 Needs a connection.
 ✗ 1 step failed: fix it, then run 'gee verify' again.

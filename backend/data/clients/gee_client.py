@@ -13,7 +13,8 @@ size, so they do not fail first.
 Responses are read as they stream in, so progress and speed are reported while a
 tile arrives, not only once it is complete (see ``_ChunkReporter``).
 
-Earth Engine must be signed in once on the computer (``earthengine authenticate``)
+Earth Engine must be signed in once on the computer (Terminal > Sign in to Earth Engine...,
+i.e. ``gee login``; the installed app has no ``earthengine`` command)
 and the Earth Engine project (Options > Settings, or GEE_PROJECT in .env) must be a Cloud project
 registered for Earth Engine.
 """
@@ -37,6 +38,10 @@ from backend.data.clients.i_gee_client import IGEEClient, ProgressCallback, Stop
 from backend.dto import CheckDTO, ChunkDTO, FormDTO
 from backend.dto.check_dto import CHECK_FAIL, CHECK_OK, CHECK_SKIP, CHECK_WARN
 from backend.exceptions import GEEError, GEERequestTooHeavyError, GEESetupError, ValidationError
+
+# How to sign in, in every message that asks for it. The installed app has no Python, so the
+# ``earthengine authenticate`` command does not exist for users: the app signs in itself.
+SIGN_IN_HOW = "Terminal → Sign in to Earth Engine… in the menu bar (or type 'gee login' in the terminal)"
 
 logger = logging.getLogger(__name__)
 
@@ -586,7 +591,7 @@ class _TileProgress:
 
 # ----------------------------------------------------------------------------- set-up checks
 def _sign_in_check(ee: Any) -> CheckDTO:
-    """Whether Earth Engine has been signed in on this computer (``earthengine authenticate``)."""
+    """Whether Earth Engine has been signed in on this computer (``gee login``)."""
     try:
         path = str(ee.oauth.get_credentials_path())
     except Exception:
@@ -598,7 +603,7 @@ def _sign_in_check(ee: Any) -> CheckDTO:
     where = f" at {path}" if path else ""
     return CheckDTO(
         CHECK_SIGN_IN, CHECK_WARN, f"No saved Earth Engine sign-in{where}; other Google credentials are tried.",
-        "Sign in to Earth Engine on this computer (earthengine authenticate).",
+        f"Sign in to Earth Engine on this computer: {SIGN_IN_HOW}.",
     )
 
 
@@ -644,7 +649,7 @@ def _explain(exc: Exception, project: str) -> str:
             "then wait a few minutes and press Retry."
         )
     if "authenticate" in lowered or "credentials" in lowered or "authorize" in lowered:
-        return "Earth Engine is not signed in on this computer. Run `earthengine authenticate` once, then try again."
+        return f"Earth Engine is not signed in on this computer. Sign in once with {SIGN_IN_HOW}, then try again."
     if "not registered" in lowered or "permission" in lowered or ("not found" in lowered and "project" in lowered):
         return (
             f"The Cloud project '{project}' cannot use Earth Engine. Register it at "

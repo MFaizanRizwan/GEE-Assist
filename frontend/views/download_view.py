@@ -514,8 +514,8 @@ class DownloadView(QWidget):
             self.connection.setStyleSheet(f"color: {_mc()['success'] if self._modern else theme.SUCCESS};")
         else:
             self.connection.setText(
-                "GEE Connection: not available (check GEE_PROJECT, `earthengine authenticate` "
-                "and that the Earth Engine API is enabled for the project)"
+                "GEE Connection: not available (sign in with Terminal → Sign in to Earth Engine…, "
+                "set the project in Options → Settings… and enable the Earth Engine API for it)"
             )
             self.connection.setStyleSheet(f"color: {_mc()['error'] if self._modern else theme.ERROR};")
 
