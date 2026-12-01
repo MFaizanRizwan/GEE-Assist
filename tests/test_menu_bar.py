@@ -43,7 +43,10 @@ def test_menus_hold_the_expected_items(bar):
                                      "&Full screen", "&Layout", "&Theme"]
     assert _items(bar.terminal_menu)[:4] == ["&Show terminal	Ctrl+`", "&Maximise terminal", "&Clear terminal",
                                              "S&top running command"]
-    assert _items(bar.options_menu) == ["&Settings…", "Download &chunk size…", "&Manage users…"]
+    assert _items(bar.options_menu) == ["&Settings…", "Download &chunk size…", "&Manage users…", "&Notifications"]
+    assert _items(bar.notifications_menu) == ["Notify when &downloads and analyses finish",
+                                              "Notify about &Pro requests"]
+    assert bar.notify_tasks.isCheckable() and bar.notify_pro.isCheckable()
     assert _items(bar.help_menu) == ["&Rate, feedback or suggestion…", "&About GEE-Assist"]
 
 

@@ -188,6 +188,16 @@ class AppMenuBar(QMenuBar):
         self.app_settings.setToolTip("Earth Engine project, Gemini API key, how long you stay signed in")
         self.chunk_size = self._action(self.options_menu, "Download &chunk size…")
         self.manage_users = self._action(self.options_menu, "&Manage users…")
+        self.options_menu.addSeparator()
+        self.notifications_menu = self.options_menu.addMenu("&Notifications")
+        theming.styled(self.notifications_menu, lambda: theme.MENU_STYLE)
+        self.notify_tasks = self._action(self.notifications_menu, "Notify when &downloads and analyses finish",
+                                         checkable=True)
+        self.notify_tasks.setToolTip("While GEE-Assist runs in the background, say when a download or an "
+                                     "analysis finishes")
+        self.notify_pro = self._action(self.notifications_menu, "Notify about &Pro requests", checkable=True)
+        self.notify_pro.setToolTip("Administrators: say when a user asks for GEE-Assist Pro while the app "
+                                   "runs in the background")
 
         self.help_menu = self._menu("&Help")
         self.give_feedback = self._action(self.help_menu, "&Rate, feedback or suggestion…")
