@@ -23,7 +23,7 @@ def _hold_running_mutex():
 
 
 # Third-party packages the app imports (cupy is optional: only for NVIDIA GPUs, never bundled).
-PACKAGES = ("PyQt6.QtWidgets", "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebChannel", "numpy", "rasterio", "ee",
+PACKAGES = ("PyQt6.QtWidgets", "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebChannel", "PyQt6.QtNetwork", "numpy", "rasterio", "ee",
             "google.genai", "google.auth.transport.requests", "httpx", "keyring", "pydantic", "dotenv",
             "shapefile", "markdown_pdf", "pymupdf", "spacy", "en_core_web_sm", "sklearn", "scipy", "xgboost",
             "lightgbm", "torch", "joblib", "cupy")
