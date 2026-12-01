@@ -1,4 +1,5 @@
-"""The user's own settings: Earth Engine project, Gemini API key and how long "Keep me signed in" lasts.
+"""The user's own settings: Earth Engine project, Gemini API key and how long "Keep me signed in" lasts;
+afterwards (not at the first run) also running in the background and its notifications.
 
 Shown once at the first sign-in of a new copy (both values are needed, and it says how to get them),
 and from Options > Settings… afterwards.
@@ -26,8 +27,10 @@ from backend.business.settings.settings_rules import SESSION_CHOICES
 from backend.dto.settings_dto import AppSettingsDTO, AppSettingsUpdateDTO
 from backend.dto.validation_dto import ValidationDTO
 from backend.exceptions import GeeAssistError
-from frontend import theme
+from frontend import notification_settings, theme
+from frontend.notification_settings import PRO_REQUESTS, RUN_IN_BACKGROUND, TASK_COMPLETION
 from frontend.widgets.form_widgets import Banner, BusyButton, FormField, PasswordField, link_button
+from frontend.widgets.toggle_switch import ToggleSwitch
 from frontend.workers.task_worker import run_task
 from frontend.error_log import error_text
 
@@ -172,6 +175,25 @@ class SettingsDialog(QDialog):
         self.session_error = QLabel(objectName="FieldError")
         self.session_error.hide()
 
+        user = facade.get_current_user()
+        self.is_admin = bool(user is not None and getattr(user, "is_admin", False) is True)
+
+        # ---- running in the background (kept on this computer, not on the server)
+        background_label = QLabel("Running in the background", objectName="FieldLabel")
+        self.run_in_background = ToggleSwitch("Keep GEE-Assist running when the window is closed")
+        self.notify_tasks = ToggleSwitch("Notify me when downloads and analyses finish")
+        self.notify_pro = ToggleSwitch("Notify me about Pro requests (administrators)")
+        background_hint = QLabel("Closing the window then leaves GEE-Assist in the notification area, where "
+                                 "downloads and analyses carry on. Turned off, closing the window quits the app.",
+                                 objectName="FieldHint")
+        background_hint.setWordWrap(True)
+        self.background_toggles = {RUN_IN_BACKGROUND: self.run_in_background, TASK_COMPLETION: self.notify_tasks}
+        if self.is_admin:
+            self.background_toggles[PRO_REQUESTS] = self.notify_pro
+        self._background_shown = notification_settings.load()   # as the dialog opened
+        for name, toggle in self.background_toggles.items():
+            toggle.setChecked(self._background_shown[name])
+
         self.save_button = BusyButton("Save and continue" if first_run else "Save", "Saving…")
         self.save_button.setDefault(True)
         self.other_button = QPushButton("Sign out" if first_run else "Cancel", objectName="SecondaryButton")
@@ -204,6 +226,12 @@ class SettingsDialog(QDialog):
         form.addWidget(self.session_box)
         form.addWidget(session_hint)
         form.addWidget(self.session_error)
+        if not first_run:   # the first run is only about what is needed to start
+            form.addSpacing(6)
+            form.addWidget(background_label)
+            for toggle in self.background_toggles.values():
+                form.addWidget(toggle)
+            form.addWidget(background_hint)
         form.addStretch(1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -264,6 +292,8 @@ class SettingsDialog(QDialog):
         self.save_button.set_busy(False)
         if result.is_valid:
             self.result_message = result.message
+            if not self._first_run:
+                self.save_background_choices()
             self._first_run = False  # may close now
             self.accept()
             return
@@ -278,6 +308,12 @@ class SettingsDialog(QDialog):
                 elsewhere.append(message)
         if elsewhere:
             self.banner.show_error(" ".join(elsewhere))
+
+    def save_background_choices(self) -> None:
+        """Keep the switches the user changed here (the others may have been changed from the tray meanwhile)."""
+        for name, toggle in self.background_toggles.items():
+            if toggle.isChecked() != self._background_shown[name]:
+                notification_settings.set_enabled(name, toggle.isChecked())
 
     def _on_failed(self, exc: Exception) -> None:
         self.save_button.set_busy(False)

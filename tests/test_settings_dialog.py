@@ -33,6 +33,9 @@ class Facade:
         self.data = MagicMock()
         self.service = SettingsService(MemorySettingsStore(saved), self.data)
 
+    def get_current_user(self):
+        return None
+
     def get_app_settings(self):
         return self.service.get_settings()
 
