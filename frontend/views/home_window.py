@@ -46,7 +46,7 @@ from backend.dto.project_dto import ProjectDTO
 from backend.dto.user_dto import UserDTO
 from backend.dto.version_dto import AppVersionDTO
 from backend.exceptions import GeeAssistError
-from frontend import appearance, assets, fieldbook, layout_mode, palette, theme, theming
+from frontend import appearance, assets, fieldbook, layout_mode, notification_settings, palette, theme, theming
 from frontend.project_paths import current_project, downloads_folder
 from frontend.views.account_view import AccountView, Avatar, SignupDetailsDialog
 from frontend.views.project_dialogs import ProjectActions
@@ -427,6 +427,7 @@ class HomeWindow(QMainWindow):
         self.analysis.analysis_finished.connect(self._on_analysis_finished)
         self._connect_menu_bar()
         self._admin_dialog: UserAdminDialog | None = None
+        self.background_mode = None  # set by the app: closing then hides the window (see frontend/background.py)
         self._was_maximized = False  # before going full screen
         self.full_map = None         # the full-screen "Show on map" window, while open
         self.set_user(user)
@@ -859,6 +860,11 @@ class HomeWindow(QMainWindow):
         self.menu_bar.stop_command.setEnabled(self.terminal.shell.running is not None)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt API)
+        # The user closed the window (X, Alt+F4): keep running in the background. Closing it from
+        # the code (signing out, quitting) is not spontaneous, and really closes it.
+        if (event.spontaneous() and self.background_mode is not None
+                and self.background_mode.close_to_background(event)):
+            return
         self.terminal.shutdown()  # e.g. an Earth Engine sign-in stops waiting for the browser
         self.analysis.discard_unsaved()  # results are kept only when the user saves them
         super().closeEvent(event)
@@ -911,10 +917,35 @@ class HomeWindow(QMainWindow):
         bar.chunk_size.triggered.connect(self.downloads.change_chunk_size)
         bar.app_settings.triggered.connect(self.open_settings)
         bar.manage_users.triggered.connect(self.open_user_admin)
+        bar.options_menu.aboutToShow.connect(self._show_notification_choices)
+        bar.notify_tasks.toggled.connect(
+            lambda on: notification_settings.set_enabled(notification_settings.TASK_COMPLETION, on))
+        bar.notify_pro.toggled.connect(
+            lambda on: notification_settings.set_enabled(notification_settings.PRO_REQUESTS, on))
+        self._show_notification_choices()
         bar.about.triggered.connect(self.show_about)
         bar.give_feedback.triggered.connect(lambda: self.ask_for_feedback())
         bar.theme_chosen.connect(self.change_theme)
         bar.layout_chosen.connect(self.change_layout)
+
+    def _show_notification_choices(self) -> None:
+        """Tick the notifications that are on (they can also be changed from the tray icon)."""
+        settings = notification_settings.load()
+        for action, name in ((self.menu_bar.notify_tasks, notification_settings.TASK_COMPLETION),
+                             (self.menu_bar.notify_pro, notification_settings.PRO_REQUESTS)):
+            action.blockSignals(True)
+            action.setChecked(settings[name])
+            action.blockSignals(False)
+
+    def is_admin(self) -> bool:
+        return bool(self._user.is_admin)
+
+    def open_pro_payments(self) -> None:
+        """Administrators: the Pro payments waiting for review (from a "New Pro request" notification)."""
+        if not self.is_admin():
+            return
+        self.open_user_admin()
+        self._admin_dialog.open_payments()
 
     def open_user_admin(self) -> None:
         if self._admin_dialog is None:
@@ -937,5 +968,8 @@ class HomeWindow(QMainWindow):
         self.profile.set_user(user, self._facade.get_profile_photo(user.id))
         self.manage_users.setVisible(user.is_admin)
         self.menu_bar.manage_users.setVisible(user.is_admin)
+        self.menu_bar.notify_pro.setVisible(user.is_admin)
+        if getattr(self, "background_mode", None) is not None:
+            self.background_mode.set_admin(user.is_admin)
         self.account.set_user(user)
         self.dashboard.set_user(user)
