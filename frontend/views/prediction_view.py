@@ -198,6 +198,7 @@ class ImportanceBars(QWidget):
 class PredictionView(QWidget):
     show_on_map_requested = pyqtSignal(bytes, object, str, object)   # PNG, bounds, title, MapExtras
     prediction_ready = pyqtSignal(object)                            # PredictionResultDTO (tests / hooks)
+    prediction_failed = pyqtSignal(str)                              # why a prediction could not run
 
     def __init__(self, facade: IBusinessFacade, parent: QWidget | None = None):
         super().__init__(parent)
@@ -888,6 +889,7 @@ class PredictionView(QWidget):
     def _on_failed(self, exc: Exception) -> None:
         self._finish()
         self.banner.show_error(str(exc) if isinstance(exc, GeeAssistError) else f"The prediction failed: {exc}")
+        self.prediction_failed.emit(str(exc) if isinstance(exc, GeeAssistError) else "")
 
     def _on_result(self, result: PredictionResultDTO) -> None:
         self._finish()

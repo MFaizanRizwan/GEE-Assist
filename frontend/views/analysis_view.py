@@ -253,6 +253,7 @@ class AnalysisView(QWidget):
                                                                     # MapExtras (legend, value probe)
     explain_requested = pyqtSignal(object)                   # ResultDTO to explain with Gemini
     analysis_finished = pyqtSignal(object)                   # ResultDTO of an analysis that ran successfully
+    analysis_failed = pyqtSignal(str)                        # why an analysis could not run
 
     def __init__(self, facade: IBusinessFacade, parent: QWidget | None = None):
         super().__init__(parent)
@@ -914,6 +915,7 @@ class AnalysisView(QWidget):
     def _on_run_failed(self, exc: Exception) -> None:
         self._finish_run()
         self._show_error(exc)
+        self.analysis_failed.emit(str(exc) if isinstance(exc, GeeAssistError) else "")
 
     def _on_result(self, result: ResultDTO) -> None:
         self._finish_run()
