@@ -20,8 +20,11 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QStackedWidget,
     QVBoxLayout,
@@ -71,6 +74,8 @@ class HistogramSlider(QWidget):
         self._vmax = 1.0
         self._low = 0.0
         self._high = 1.0
+        self._ramp = symbology.DEFAULT_RAMP
+        self._invert = False
         self._drag: str | None = None
         self.setMinimumHeight(74)
         self.setMouseTracking(True)
@@ -82,6 +87,11 @@ class HistogramSlider(QWidget):
 
     def set_bounds(self, low: float, high: float) -> None:
         self._low, self._high = low, high
+        self.update()
+
+    def set_ramp(self, ramp: str, invert: bool) -> None:
+        """Colour the in-range bars by the layer's colour ramp, so the stretch matches the distribution."""
+        self._ramp, self._invert = ramp, invert
         self.update()
 
     def _x(self, value: float) -> float:
@@ -99,12 +109,20 @@ class HistogramSlider(QWidget):
             peak = max(self._counts) or 1
             n = len(self._counts)
             bw = self.width() / n
+            table = symbology.ramp_table(self._ramp, self._invert)
+            span = (self._high - self._low) or 1e-9
+            subtle = QColor(self._p.subtle)
             for i, count in enumerate(self._counts):
                 h = (count / peak) * bar_area
                 x = i * bw
-                frac = (i + 0.5) / n
-                inside = self._x(self._low) <= x + bw / 2 <= self._x(self._high)
-                colour = QColor(self._p.accent) if inside else QColor(self._p.subtle)
+                value = self._vmin + ((i + 0.5) / n) * (self._vmax - self._vmin)
+                if self._low <= value <= self._high:
+                    # The same colour the pixel gets: the ramp over the stretch window [low, high].
+                    pos = int(round(max(0.0, min(1.0, (value - self._low) / span)) * 255))
+                    r, g, b = table[pos]
+                    colour = QColor(int(r), int(g), int(b))
+                else:
+                    colour = subtle
                 painter.fillRect(int(x), int(bar_area - h), max(1, int(bw) - 1), int(h) + 1, colour)
         # the selected window + handles
         lo_x, hi_x = self._x(self._low), self._x(self._high)
@@ -188,11 +206,18 @@ class DistributionChart(QWidget):
         font.setPointSize(8)
         painter.setFont(font)
         y = self.height() - 4
-        painter.drawText(0, y, _fmt(self._vmin))
+        low, high = _fmt(self._vmin), _fmt(self._vmax)
+        painter.drawText(0, y, low)
         if self._label:
-            painter.setPen(QColor(self._p.subtle))
-            painter.drawText(self.rect().adjusted(0, chart, 0, 0),
-                             Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self._label)
+            # Between the min and max, elided so it never runs over them.
+            metrics = painter.fontMetrics()
+            gap = 10
+            room = self.width() - 2 * max(metrics.horizontalAdvance(low), metrics.horizontalAdvance(high)) - 2 * gap
+            if room > 30:
+                name = metrics.elidedText(self._label, Qt.TextElideMode.ElideRight, room)
+                painter.setPen(QColor(self._p.subtle))
+                painter.drawText(self.rect().adjusted(0, chart, 0, 0),
+                                 Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, name)
         painter.setPen(QColor(self._p.muted))
         painter.drawText(self.rect().adjusted(0, chart, -2, 0),
                          Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, _fmt(self._vmax))
@@ -244,6 +269,7 @@ class _State:
 class SymbologyPanel(QWidget):
     changed = pyqtSignal()                 # the layer should be recoloured from current_rgba()
     opacity_changed = pyqtSignal(float)
+    saved_open_requested = pyqtSignal(str)  # a saved result GeoTIFF (Saved tab) to open in the viewer
 
     def __init__(self, dark: bool = False, parent: QWidget | None = None):
         super().__init__(parent)
@@ -327,42 +353,54 @@ class SymbologyPanel(QWidget):
             ramp_group.addButton(swatch)
             self._ramp_buttons[name] = swatch
             label = QLabel(name)
-            label.setStyleSheet(f"color: {self._p.subtle}; font-size: 7.5pt;")
+            label.setStyleSheet(f"color: {self._p.subtle}; font-size: 8pt;")
+            # Long names ("Purple–Green (diverging)") wrap within their third of the column;
+            # unwrapped they made the panel ~470px wide in a ~290px column, so its right side
+            # (sliders, Reset symbology) was cut off.
+            label.setWordWrap(True)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            label.setToolTip(name)
+            swatch.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)  # a third of the row
             cell = QVBoxLayout()
+            cell.setContentsMargins(0, 0, 0, 0)
             cell.setSpacing(2)
             cell.addWidget(swatch)
             cell.addWidget(label)
             holder = QWidget()
             holder.setLayout(cell)
-            grid.addWidget(holder, index // 2, index % 2)
+            grid.addWidget(holder, index // 3, index % 3)  # three across: more ramps, still compact
         box.addLayout(grid)
 
         box.addWidget(_section("Stretch", self._p))
         self._stretch_buttons: dict[str, QPushButton] = {}
-        stretch_row = QHBoxLayout()
-        stretch_row.setSpacing(0)
+        stretch_row = QGridLayout()  # four across, two rows: eight presets fit the panel
+        stretch_row.setHorizontalSpacing(0)
+        stretch_row.setVerticalSpacing(4)
         group = QButtonGroup(self)
         group.setExclusive(True)
-        for key, label in symbology.STRETCHES:
+        for index, (key, label) in enumerate(symbology.STRETCHES):
             button = QPushButton(label, objectName="SegButton")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(label)
+            # the four of a row share the column equally instead of setting its width
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda _=False, k=key: self._on_stretch(k))
             group.addButton(button)
             self._stretch_buttons[key] = button
-            stretch_row.addWidget(button, 1)
+            stretch_row.addWidget(button, index // 4, index % 4)
         box.addLayout(stretch_row)
 
         self.histogram = HistogramSlider(self._dark)
         self.histogram.range_changed.connect(self._on_custom_range)
         box.addWidget(self.histogram)
         self._bounds_label = QLabel()
-        self._bounds_label.setStyleSheet(f"color: {self._p.muted}; font-size: 8.5pt;")
+        self._bounds_label.setStyleSheet(f"color: {self._p.muted}; font-size: 8pt;")
         box.addWidget(self._bounds_label)
 
         box.addWidget(_section("Classification", self._p))
         self._classif_note = QLabel("Continuous")
-        self._classif_note.setStyleSheet(f"color: {self._p.subtle}; font-size: 8.5pt;")
+        self._classif_note.setStyleSheet(f"color: {self._p.subtle}; font-size: 8pt;")
         box.addWidget(self._classif_note)
 
         self.gamma_slider, gamma_box, self.gamma_value = self._slider_row("Gamma", 10, 300, 100)
@@ -426,10 +464,13 @@ class SymbologyPanel(QWidget):
         box.setContentsMargins(14, 10, 14, 14)
         box.setSpacing(12)
         self._stats_grid = QGridLayout()
+        self._stats_grid.setColumnStretch(0, 1)  # two equal columns of tiles
+        self._stats_grid.setColumnStretch(1, 1)
         self._stats_grid.setHorizontalSpacing(8)
         self._stats_grid.setVerticalSpacing(8)
         box.addLayout(self._stats_grid)
-        box.addWidget(_section("Distribution", self._p))
+        self._dist_title = _section("Distribution", self._p)  # hidden with the chart (class layers)
+        box.addWidget(self._dist_title)
         self._dist = DistributionChart(self._dark)
         box.addWidget(self._dist)
         box.addWidget(_section("Run", self._p))
@@ -441,16 +482,44 @@ class SymbologyPanel(QWidget):
         return self._scroll(page)
 
     def _build_saved_tab(self) -> QWidget:
+        """Every analysis saved in the open project, newest first; click one to open it."""
         page = QWidget()
         box = QVBoxLayout(page)
-        box.setContentsMargins(14, 12, 14, 14)
+        box.setContentsMargins(14, 6, 14, 14)
         box.setSpacing(8)
-        self._saved_label = QLabel("No result saved yet.")
-        self._saved_label.setWordWrap(True)
-        self._saved_label.setStyleSheet(f"color: {self._p.muted}; font-size: 9.5pt;")
-        box.addWidget(self._saved_label)
-        box.addStretch(1)
+        self._saved_count = _section("Saved in this project", self._p)
+        box.addWidget(self._saved_count)
+        self._saved_empty = QLabel("No analysis saved in this project yet. Save a result to keep it here.")
+        self._saved_empty.setWordWrap(True)
+        self._saved_empty.setStyleSheet(f"color: {self._p.muted}; font-size: 9pt;")
+        box.addWidget(self._saved_empty)
+        self.saved_list = QListWidget(objectName="SavedList")
+        self.saved_list.setWordWrap(True)
+        self.saved_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.saved_list.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.saved_list.itemActivated.connect(self._open_saved)
+        self.saved_list.itemClicked.connect(self._open_saved)
+        box.addWidget(self.saved_list, 1)
+        self.set_saved_results([])
         return page
+
+    def set_saved_results(self, rows: list[tuple[str, str, str]]) -> None:
+        """``rows``: (GeoTIFF path, title, detail) of every saved analysis, newest first."""
+        self.saved_list.clear()
+        for path, title, detail in rows:
+            item = QListWidgetItem(f"{title}\n{detail}" if detail else title)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setToolTip(f"{path}\nClick to open it in the viewer")
+            self.saved_list.addItem(item)
+        count = len(rows)
+        self._saved_count.setText(f"SAVED IN THIS PROJECT · {count}" if count else "SAVED IN THIS PROJECT")
+        self._saved_empty.setVisible(not rows)
+        self.saved_list.setVisible(bool(rows))
+
+    def _open_saved(self, item: QListWidgetItem) -> None:
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if path:
+            self.saved_open_requested.emit(path)
 
     def _slider_row(self, title: str, lo: int, hi: int, value: int, percent: bool = False):
         box = QVBoxLayout()
@@ -497,6 +566,7 @@ class SymbologyPanel(QWidget):
         vmax = stats.get("max", edges[-1] if edges else 1.0)
         self.histogram.set_data(counts, vmin, vmax)
         self.histogram.set_bounds(self.state.low, self.state.high)
+        self.histogram.set_ramp(self.state.ramp, self.state.invert)
         self.gamma_slider.setValue(100)
         self.opacity_slider.setValue(round(self.state.opacity * 100))
         self._update_bounds_label()
@@ -521,8 +591,8 @@ class SymbologyPanel(QWidget):
         swatch = QLabel()
         swatch.setFixedSize(14, 14)
         swatch.setStyleSheet(f"background: {colour}; border-radius: 3px;")
-        name = QLabel(label)
-        name.setStyleSheet(f"color: {self._p.ink}; font-weight: 600; font-size: 9.5pt;")
+        name = _fitting(QLabel(label))
+        name.setStyleSheet(f"color: {self._p.ink}; font-weight: 600; font-size: 9pt;")
         pct = QLabel(f"{fraction * 100:.1f}%")
         pct.setStyleSheet(f"color: {self._p.muted}; font-size: 9pt;")
         eye = QPushButton("\U0001F441", objectName="EyeButton")
@@ -567,8 +637,10 @@ class SymbologyPanel(QWidget):
             self._dist.set_data(counts, stats.get("min", 0.0), stats.get("max", 1.0),
                                 self.state.ramp, self.state.invert, layer.name)
             self._dist.setVisible(True)
+            self._dist_title.setVisible(True)
         else:
             self._dist.setVisible(False)
+            self._dist_title.setVisible(False)
             for i, (label, _colour, fraction) in enumerate(layer.class_fractions):
                 self._stats_grid.addWidget(self._stat_tile(label, f"{fraction * 100:.1f}%"), i // 2, i % 2)
         rows = [("Compute", self._run_info.get("device", "")),
@@ -578,10 +650,10 @@ class SymbologyPanel(QWidget):
         for i, (name, value) in enumerate(rows):
             key = QLabel(name)
             key.setStyleSheet(f"color: {self._p.muted}; font-size: 9pt;")
-            val = QLabel(str(value))
+            val = _fitting(QLabel(_breakable(str(value))))
             val.setStyleSheet(f"color: {self._p.ink}; font-size: 9pt; font-weight: 600;")
             val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            val.setWordWrap(True)
+            val.setToolTip(str(value))
             self._run_grid.addWidget(key, i, 0)
             self._run_grid.addWidget(val, i, 1)
         self._run_grid.setColumnStretch(1, 1)
@@ -591,16 +663,13 @@ class SymbologyPanel(QWidget):
         layout = QVBoxLayout(tile)
         layout.setContentsMargins(12, 9, 12, 9)
         layout.setSpacing(2)
-        key = QLabel(name.upper())
-        key.setStyleSheet(f"color: {self._p.muted}; font-size: 7.5pt; font-weight: 700; letter-spacing: 0.5px;")
-        val = QLabel(value)
-        val.setStyleSheet(f"color: {self._p.ink}; font-size: 14pt; font-weight: 700;")
+        key = _fitting(QLabel(name.upper()))
+        key.setStyleSheet(f"color: {self._p.muted}; font-size: 8pt; font-weight: 700; letter-spacing: 0.5px;")
+        val = _fitting(QLabel(value))
+        val.setStyleSheet(f"color: {self._p.ink}; font-size: 12.7pt; font-weight: 700;")
         layout.addWidget(key)
         layout.addWidget(val)
         return tile
-
-    def set_saved_text(self, text: str) -> None:
-        self._saved_label.setText(text)
 
     # ------------------------------------------------------------- events
     def _on_ramp(self, name: str) -> None:
@@ -608,17 +677,20 @@ class SymbologyPanel(QWidget):
         for other, button in self._ramp_buttons.items():
             button.setChecked(other == name)
         self._dist.set_ramp(self.state.ramp, self.state.invert)
+        self.histogram.set_ramp(self.state.ramp, self.state.invert)  # the stretch follows the ramp too
         self.changed.emit()
 
     def _on_invert(self, on: bool) -> None:
         self.state.invert = on
         self._dist.set_ramp(self.state.ramp, self.state.invert)
+        self.histogram.set_ramp(self.state.ramp, self.state.invert)
         self.changed.emit()
 
     def _on_stretch(self, key: str) -> None:
         self.state.stretch = key
         if key != "custom" and self._layer is not None:
-            self.state.low, self.state.high = symbology.stretch_bounds(key, self._layer.stats or {})
+            self.state.low, self.state.high = symbology.stretch_bounds(key, self._layer.stats or {},
+                                                                      self._layer.values)
             self.histogram.set_bounds(self.state.low, self.state.high)
             self._update_bounds_label()
         self.changed.emit()
@@ -689,7 +761,13 @@ class SymbologyPanel(QWidget):
         return rows
 
     def scale_legend(self) -> tuple[tuple[str, ...], float, float]:
-        colours = symbology.ramp_preview_colours(self.state.ramp, self.state.invert)
+        """The legend's colours from low to high, sampled the way colorize() maps values (ramp,
+        invert and gamma), with the stretch's low and high."""
+        table = symbology.ramp_table(self.state.ramp, self.state.invert)
+        gamma = max(self.state.gamma or 1.0, 1e-6)
+        steps = 9
+        colours = tuple("#%02X%02X%02X" % tuple(table[round((i / (steps - 1)) ** (1.0 / gamma) * 255)])
+                        for i in range(steps))
         return colours, self.state.low, self.state.high
 
     # ------------------------------------------------------------- style
@@ -700,31 +778,40 @@ class SymbologyPanel(QWidget):
         #SymbologyPanel QLabel {{ background: transparent; color: {p.ink}; }}
         QPushButton#SymTab {{
             background: transparent; color: {p.muted}; border: none;
-            border-bottom: 2px solid transparent; padding: 7px 4px; font-weight: 700; font-size: 9.5pt;
+            border-bottom: 2px solid transparent; padding: 7px 4px; font-weight: 700; font-size: 9pt;
         }}
         QPushButton#SymTab:hover {{ color: {p.ink}; }}
         QPushButton#SymTab:checked {{ color: {p.ink}; border-bottom: 2px solid {p.accent}; }}
         QPushButton#SegButton {{
             background: {p.field}; color: {p.muted}; border: 1px solid {p.line};
-            padding: 6px 8px; font-weight: 600; font-size: 8.5pt;
+            padding: 6px 3px; font-weight: 600; font-size: 8pt;
         }}
         QPushButton#SegButton:checked {{ background: {p.card}; color: {p.ink}; border-color: {p.accent}; }}
         QPushButton#ToggleChip {{
             background: {p.field}; color: {p.muted}; border: 1px solid {p.line};
-            border-radius: 7px; padding: 3px 12px; font-size: 8.5pt; font-weight: 600;
+            border-radius: 7px; padding: 3px 12px; font-size: 8pt; font-weight: 600;
         }}
         QPushButton#ToggleChip:checked {{ background: {p.accent}; color: {p.bg}; border-color: {p.accent}; }}
         QFrame#ClassRow, QFrame#StatTile {{
             background: {p.card}; border: 1px solid {p.line}; border-radius: 9px;
         }}
         QFrame#ClassRow QLabel, QFrame#StatTile QLabel {{ background: transparent; }}
-        QPushButton#EyeButton {{ background: transparent; border: none; color: {p.muted}; font-size: 11pt; }}
+        QPushButton#EyeButton {{ background: transparent; border: none; color: {p.muted}; font-size: 10pt; }}
         QPushButton#EyeButton:checked {{ color: {p.accent}; }}
         QPushButton#ResetButton {{
             background: {p.field}; color: {p.ink}; border: 1px solid {p.line};
             border-radius: 9px; padding: 9px 12px; font-weight: 600;
         }}
         QPushButton#ResetButton:hover {{ border-color: {p.accent}; }}
+        QListWidget#SavedList {{
+            background: transparent; border: none; color: {p.ink}; font-size: 9pt; outline: 0;
+        }}
+        QListWidget#SavedList::item {{
+            background: {p.card}; border: 1px solid {p.line}; border-radius: 9px;
+            padding: 8px 10px; margin-bottom: 6px;
+        }}
+        QListWidget#SavedList::item:hover {{ border-color: {p.accent}; }}
+        QListWidget#SavedList::item:selected {{ border-color: {p.accent}; color: {p.ink}; }}
         QScrollArea {{ background: transparent; border: none; }}
         QSlider#SymSlider::groove:horizontal {{ height: 4px; background: {p.line}; border-radius: 2px; }}
         QSlider#SymSlider::sub-page:horizontal {{ background: {p.accent}; border-radius: 2px; }}
@@ -742,6 +829,22 @@ class SymbologyPanel(QWidget):
                 buttons[-1].setStyleSheet("#SegButton { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }")
         self._std_button.setStyleSheet("#SegButton { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }")
         self._hc_button.setStyleSheet("#SegButton { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }")
+
+
+def _fitting(label: QLabel) -> QLabel:
+    """A label that wraps and takes the width it is given, instead of widening the panel.
+
+    The panel sits in a ~300px column; one unwrappable label (a class name, a dataset name, a
+    stat tile title) used to make a whole tab wider than that and cut off its right side."""
+    label.setWordWrap(True)
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    label.setToolTip(label.toolTip() or label.text().replace("​", ""))
+    return label
+
+
+def _breakable(text: str) -> str:
+    """Let long names without spaces (Sentinel-2_73.09_31.42_…) wrap after "_" (zero-width space)."""
+    return text.replace("_", "_​")
 
 
 def _fmt(value) -> str:

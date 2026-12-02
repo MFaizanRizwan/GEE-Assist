@@ -173,11 +173,30 @@ def test_signup_details_open_for_the_signed_in_user(home, monkeypatch):
 
 
 def test_the_dashboard_has_no_workspace_cards(home):
-    """The pages are opened from the side bar: the dashboard does not repeat them."""
+    """The pages are opened from the side bar: the dashboard does not repeat them.
+
+    The only buttons are the project quick-actions (Create / Open project) and "See more".
+    """
     texts = [label.text() for label in home.dashboard.findChildren(QLabel)]
     for name in ("Open Query Input", "Open Downloads", "Open Analysis", "Open Reports", "Coming soon"):
         assert all(name not in text for text in texts)
-    assert home.dashboard.findChildren(QPushButton) == [home.dashboard.see_more]  # only "See more"
+    buttons = set(home.dashboard.findChildren(QPushButton))
+    assert buttons == {home.dashboard.create_project_button, home.dashboard.open_project_button,
+                       home.dashboard.see_more}
+
+
+def test_the_dashboard_create_and_open_project_buttons(app):
+    """The top-left buttons emit the create / open project signals the window wires up."""
+    from frontend.views.dashboard_view import DashboardView
+
+    dashboard = DashboardView()
+    created, opened = [], []
+    dashboard.new_project_requested.connect(lambda: created.append(1))
+    dashboard.open_project_requested.connect(lambda: opened.append(1))
+    dashboard.create_project_button.click()
+    dashboard.open_project_button.click()
+    assert created == [1] and opened == [1]
+    dashboard.deleteLater()
 
 
 def test_the_side_bar_opens_the_analysis_and_downloads_pages(home):
@@ -350,20 +369,19 @@ def test_help_menu_shows_the_about_box(home, monkeypatch):
     assert shown == ["About GEE-Assist"]
 
 
-@pytest.mark.parametrize("answer, restarted", [("Yes", True), ("No", False)])
-def test_choosing_a_theme_saves_it_and_restarts(home, monkeypatch, answer, restarted):
-    from PyQt6.QtWidgets import QMessageBox
+def test_choosing_a_theme_switches_it_live_without_restarting(home, monkeypatch):
+    from frontend import palette, theme
 
     saved, restarts = [], []
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: getattr(QMessageBox.StandardButton, answer))
     monkeypatch.setattr(home_window.appearance, "save_theme", saved.append)
     monkeypatch.setattr(home_window, "restart_app", lambda: restarts.append(True))
 
     home.menu_bar.theme_actions["dark-green"].trigger()
 
-    assert (saved, bool(restarts)) == ((["dark-green"], True) if restarted else ([], False))
-    if not restarted:  # cancelled: the theme in use stays ticked
-        assert home.menu_bar.theme_actions["light"].isChecked()
+    assert saved == ["dark-green"] and not restarts      # kept for next time, applied now
+    assert palette.THEME == "dark-green" and theme.WHITE == palette.DARK_GREEN["WHITE"]
+    assert theme.ACCENT_SOLID == palette.DARK_GREEN["LEAF"]  # the buttons follow the theme
+    assert home.menu_bar.theme_actions["dark-green"].isChecked()
 
 
 def test_side_bar_offers_query_input_and_downloads_with_animated_icons(home):
@@ -572,19 +590,30 @@ def test_file_menu_opens_any_geotiff(home, monkeypatch, chosen):
         assert opened == [] and home.current_page() is home.dashboard
 
 
-def test_show_on_map_lays_the_picture_over_the_query_input_map(home):
-    class FakeMap:
-        def __init__(self):
-            self.images = []
+def test_show_on_map_opens_the_picture_on_a_full_screen_map_and_stays_on_the_page(home, monkeypatch):
+    from PyQt6.QtWidgets import QWidget
 
-        def show_image(self, png, bounds, title):
-            self.images.append((png, bounds, title))
+    from frontend.views import full_map_window
 
-    home.query_input.form_view = type("Form", (), {"map_widget": FakeMap()})()
-    home.viewer.show_on_map_requested.emit(b"png", (73.0, 31.0, 73.2, 31.1), "x · NDVI")
+    opened = []
 
-    assert home.query_input.form_view.map_widget.images == [(b"png", (73.0, 31.0, 73.2, 31.1), "x · NDVI")]
-    assert isinstance(home.current_page(), StubQueryWorkspace)
+    class FakeMapWindow(QWidget):  # the real one loads the web map
+        def __init__(self, png, bounds, title, extras=None):
+            super().__init__()
+            opened.append((png, bounds, title, extras))
+
+        def showFullScreen(self):  # noqa: N802 (Qt API)
+            opened.append("full screen")
+
+    monkeypatch.setattr(full_map_window, "FullMapWindow", FakeMapWindow)
+    home.show_analysis()
+    extras = full_map_window.MapExtras()
+    home.analysis.show_on_map_requested.emit(b"png", (73.0, 31.0, 73.2, 31.1), "x · NDVI", extras)
+
+    assert opened == [(b"png", (73.0, 31.0, 73.2, 31.1), "x · NDVI", extras), "full screen"]
+    assert home.current_page() is home.analysis   # it used to jump to the Query Input form
+    assert isinstance(home.full_map, FakeMapWindow)
+    home.full_map.close()
 
 
 def test_every_pages_button_stays_in_the_side_bar_on_every_page(home):

@@ -24,9 +24,10 @@ from PyQt6.QtWidgets import (
 )
 
 from backend.dto.version_dto import AppVersionDTO
-from frontend import appearance, layout_mode, palette, theme
+from frontend import appearance, layout_mode, palette, theme, theming
 
-STYLESHEET = f"""
+def _stylesheet():
+    return f"""
 QMenuBar {{
     background: {theme.WHITE}; border: none; border-bottom: 1px solid {theme.BORDER};
     padding: 2px 6px; color: {theme.INK};
@@ -76,19 +77,20 @@ TERMINAL_COMMANDS: tuple[tuple[tuple[str, str], ...], ...] = (
 
 class AppMenuBar(QMenuBar):
     theme_chosen = pyqtSignal(str)  # a theme other than the current one, e.g. "dark-green"
+    update_requested = pyqtSignal(object)   # AppVersionDTO: the user clicked the update badge
     layout_chosen = pyqtSignal(str)  # a layout other than the current one, e.g. "modern"
     terminal_command = pyqtSignal(str)  # a gkonsol command to run in the terminal, e.g. "gee verify"
     recent_project_chosen = pyqtSignal(str)  # the folder of a project in File > Recent projects
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setStyleSheet(STYLESHEET)
+        theming.styled(self, _stylesheet)
 
         self.file_menu = self._menu("&File")
         self.new_project = self._action(self.file_menu, "New &project…", "Ctrl+Shift+N")
         self.open_project = self._action(self.file_menu, "Open pro&ject…", "Ctrl+Shift+O")
         self.recent_projects_menu = self.file_menu.addMenu("Recen&t projects")
-        self.recent_projects_menu.setStyleSheet(theme.MENU_STYLE)
+        theming.styled(self.recent_projects_menu, lambda: theme.MENU_STYLE)
         self.rename_project = self._action(self.file_menu, "Rena&me project…")
         self.move_project = self._action(self.file_menu, "Mo&ve project…")
         self.close_project = self._action(self.file_menu, "C&lose project")
@@ -124,6 +126,11 @@ class AppMenuBar(QMenuBar):
         self.view_account = self._action(self.view_menu, "&Account", "Ctrl+4")
         self.view_analysis = self._action(self.view_menu, "A&nalysis", "Ctrl+5")
         self.view_reports = self._action(self.view_menu, "&Reports", "Ctrl+7")
+        self.view_vector_maps = self._action(self.view_menu, "&Vector maps", "Ctrl+8")
+        self.view_dem = self._action(self.view_menu, "&Digital Elevation Model", "Ctrl+9")
+        self.view_idw = self._action(self.view_menu, "&IDW interpolation", "Ctrl+0")
+        self.view_prediction = self._action(self.view_menu, "&Prediction (ML)", "Ctrl+Shift+P")
+        self.view_data_catalog = self._action(self.view_menu, "Data &catalog", "Ctrl+Shift+D")
         self.view_menu.addSeparator()
         # The analysis table (formulas and use cases of every index) is opened only from here.
         self.view_analysis_table = self._action(self.view_menu, "Show analysis ta&ble", "Ctrl+6")
@@ -134,7 +141,7 @@ class AppMenuBar(QMenuBar):
         self.view_menu.addSeparator()
         # Layout: the original "classical" workspace, or the "modern" map-first panel.
         self.layout_menu = self.view_menu.addMenu("&Layout")
-        self.layout_menu.setStyleSheet(theme.MENU_STYLE)
+        theming.styled(self.layout_menu, lambda: theme.MENU_STYLE)
         self.layout_actions: dict[str, QAction] = {}
         layout_group = QActionGroup(self)  # one layout at a time
         current_layout = layout_mode.current_layout()
@@ -145,7 +152,7 @@ class AppMenuBar(QMenuBar):
             layout_group.addAction(action)
             self.layout_actions[name] = action
         self.theme_menu = self.view_menu.addMenu("&Theme")
-        self.theme_menu.setStyleSheet(theme.MENU_STYLE)
+        theming.styled(self.theme_menu, lambda: theme.MENU_STYLE)
         self.theme_actions: dict[str, QAction] = {}
         group = QActionGroup(self)  # one theme at a time
         for name, label in appearance.THEMES.items():
@@ -181,6 +188,16 @@ class AppMenuBar(QMenuBar):
         self.app_settings.setToolTip("Earth Engine project, Gemini API key, how long you stay signed in")
         self.chunk_size = self._action(self.options_menu, "Download &chunk size…")
         self.manage_users = self._action(self.options_menu, "&Manage users…")
+        self.options_menu.addSeparator()
+        self.notifications_menu = self.options_menu.addMenu("&Notifications")
+        theming.styled(self.notifications_menu, lambda: theme.MENU_STYLE)
+        self.notify_tasks = self._action(self.notifications_menu, "Notify when &downloads and analyses finish",
+                                         checkable=True)
+        self.notify_tasks.setToolTip("While GEE-Assist runs in the background, say when a download or an "
+                                     "analysis finishes")
+        self.notify_pro = self._action(self.notifications_menu, "Notify about &Pro requests", checkable=True)
+        self.notify_pro.setToolTip("Administrators: say when a user asks for GEE-Assist Pro while the app "
+                                   "runs in the background")
 
         self.help_menu = self._menu("&Help")
         self.give_feedback = self._action(self.help_menu, "&Rate, feedback or suggestion…")
@@ -212,10 +229,7 @@ class AppMenuBar(QMenuBar):
 
     def _show_update_dialog(self) -> None:
         if self._update_info is not None:
-            from frontend.views.update_dialog import UpdateDialog
-
-            dialog = UpdateDialog(self._update_info, parent=self.window())
-            dialog.exec()
+            self.update_requested.emit(self._update_info)   # the window opens the dialog (it has the facade)
 
     # ------------------------------------------------------------- Theme
     def _choose_theme(self, name: str) -> None:
@@ -290,7 +304,7 @@ class AppMenuBar(QMenuBar):
 
     def _menu(self, title: str) -> QMenu:
         menu = self.addMenu(title)
-        menu.setStyleSheet(theme.MENU_STYLE)
+        theming.styled(menu, lambda: theme.MENU_STYLE)
         return menu
 
     def _action(self, menu: QMenu, text: str, shortcut=None, checkable: bool = False) -> QAction:

@@ -12,43 +12,51 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication
 
-from frontend import palette
+from frontend import accent, fonts, palette
 
 # ----------------------------------------------------------------------------- palette
-_P = palette.ACTIVE
-WHITE = _P["WHITE"]
-INK = _P["INK"]
-TEXT = _P["TEXT"]
-MUTED = _P["MUTED"]
-SUBTLE = _P["SUBTLE"]
-BORDER = _P["BORDER"]
-BORDER_STRONG = _P["BORDER_STRONG"]
-BORDER_HOVER = _P["BORDER_HOVER"]
-FIELD_BG = _P["FIELD_BG"]
-DISABLED_BG = _P["DISABLED_BG"]
-LEAF = _P["LEAF"]
-LEAF_DARK = _P["LEAF_DARK"]
-OCEAN = _P["OCEAN"]
-OCEAN_DARK = _P["OCEAN_DARK"]
-MINT = _P["MINT"]
-SKY = _P["SKY"]
-FOAM = _P["FOAM"]
-PAGE_BG = _P["PAGE_BG"]
-HEADER_GREEN = _P["HEADER_GREEN"]
-HEADER_BLUE = _P["HEADER_BLUE"]
-HEADER_LINE = _P["HEADER_LINE"]
-ERROR = _P["ERROR"]
-SUCCESS = _P["SUCCESS"]
-ERROR_BG = _P["ERROR_BG"]
-SUCCESS_BG = _P["SUCCESS_BG"]
-INFO_BG = _P["INFO_BG"]
-ERROR_BORDER = _P["ERROR_BORDER"]
-SUCCESS_BORDER = _P["SUCCESS_BORDER"]
-INFO_BORDER = _P["INFO_BORDER"]
-ERROR_FIELD_BG = _P["ERROR_FIELD_BG"]
+# Every theme-dependent colour is (re)assigned by _apply_colors(), re-run by refresh() so a
+# live theme change recolours the form, the main-window chrome and the modern/studio panels.
+WHITE = INK = TEXT = MUTED = SUBTLE = BORDER = BORDER_STRONG = BORDER_HOVER = FIELD_BG = DISABLED_BG = ""
+LEAF = LEAF_DARK = OCEAN = OCEAN_DARK = MINT = SKY = FOAM = PAGE_BG = HEADER_GREEN = HEADER_BLUE = HEADER_LINE = ""
+ERROR = SUCCESS = ERROR_BG = SUCCESS_BG = INFO_BG = ERROR_BORDER = SUCCESS_BORDER = INFO_BORDER = ERROR_FIELD_BG = ""
+ACCENT_SOLID = ACCENT_SOLID_HOVER = ACCENT_FROM = ACCENT_TO = ACCENT_FROM_HOVER = ACCENT_TO_HOVER = ACCENT_TEXT = ACCENT_SOFT = ""
+# Modern console + studio accents follow the theme (owned here, not in the M_*/S_* blocks below).
+M_ACCENT = M_ACCENT_DK = ""
+S_ACCENT_FROM = S_ACCENT_TO = S_ACCENT_FROM_HOVER = S_ACCENT_TO_HOVER = S_ACCENT_TEXT = ""
 
-SERIF = "Georgia"
-SANS = "Segoe UI"
+
+def _apply_colors() -> None:
+    global WHITE, INK, TEXT, MUTED, SUBTLE, BORDER, BORDER_STRONG, BORDER_HOVER, FIELD_BG, DISABLED_BG
+    global LEAF, LEAF_DARK, OCEAN, OCEAN_DARK, MINT, SKY, FOAM, PAGE_BG, HEADER_GREEN, HEADER_BLUE, HEADER_LINE
+    global ERROR, SUCCESS, ERROR_BG, SUCCESS_BG, INFO_BG, ERROR_BORDER, SUCCESS_BORDER, INFO_BORDER, ERROR_FIELD_BG
+    global ACCENT_SOLID, ACCENT_SOLID_HOVER, ACCENT_FROM, ACCENT_TO, ACCENT_FROM_HOVER, ACCENT_TO_HOVER, ACCENT_TEXT, ACCENT_SOFT
+    global M_ACCENT, M_ACCENT_DK, S_ACCENT_FROM, S_ACCENT_TO, S_ACCENT_FROM_HOVER, S_ACCENT_TO_HOVER, S_ACCENT_TEXT
+    accent.refresh()
+    _P = palette.ACTIVE
+    WHITE = _P["WHITE"]; INK = _P["INK"]; TEXT = _P["TEXT"]; MUTED = _P["MUTED"]; SUBTLE = _P["SUBTLE"]
+    BORDER = _P["BORDER"]; BORDER_STRONG = _P["BORDER_STRONG"]; BORDER_HOVER = _P["BORDER_HOVER"]
+    FIELD_BG = _P["FIELD_BG"]; DISABLED_BG = _P["DISABLED_BG"]
+    LEAF = _P["LEAF"]; LEAF_DARK = _P["LEAF_DARK"]; OCEAN = _P["OCEAN"]; OCEAN_DARK = _P["OCEAN_DARK"]
+    MINT = _P["MINT"]; SKY = _P["SKY"]; FOAM = _P["FOAM"]; PAGE_BG = _P["PAGE_BG"]
+    HEADER_GREEN = _P["HEADER_GREEN"]; HEADER_BLUE = _P["HEADER_BLUE"]; HEADER_LINE = _P["HEADER_LINE"]
+    ERROR = _P["ERROR"]; SUCCESS = _P["SUCCESS"]; ERROR_BG = _P["ERROR_BG"]; SUCCESS_BG = _P["SUCCESS_BG"]
+    INFO_BG = _P["INFO_BG"]; ERROR_BORDER = _P["ERROR_BORDER"]; SUCCESS_BORDER = _P["SUCCESS_BORDER"]
+    INFO_BORDER = _P["INFO_BORDER"]; ERROR_FIELD_BG = _P["ERROR_FIELD_BG"]
+    ACCENT_SOLID = accent.SOLID; ACCENT_SOLID_HOVER = accent.SOLID_HOVER
+    ACCENT_FROM = accent.FROM; ACCENT_TO = accent.TO; ACCENT_FROM_HOVER = accent.FROM_HOVER
+    ACCENT_TO_HOVER = accent.TO_HOVER; ACCENT_TEXT = accent.TEXT; ACCENT_SOFT = accent.SOFT
+    M_ACCENT = accent.SOLID; M_ACCENT_DK = accent.SOLID_HOVER
+    S_ACCENT_FROM = S_ACCENT_TO = accent.SOLID
+    S_ACCENT_FROM_HOVER = S_ACCENT_TO_HOVER = accent.SOLID_HOVER
+    S_ACCENT_TEXT = accent.TEXT
+
+
+_apply_colors()
+
+SERIF = fonts.DISPLAY   # headings (Sora)
+SANS = fonts.BODY       # body / controls (Work Sans)
+WARNING = fonts.WARNING # banners / field errors
 
 _ICONS = Path(__file__).resolve().parent / "resources" / "icons"
 CHECK_ICON = (_ICONS / "check.svg").as_posix()
@@ -59,10 +67,27 @@ CHEVRON_UP = (_ICONS / "chevron_up.svg").as_posix()
 SPARKLE_WHITE_ICON = (_ICONS / "sparkle_white.svg").as_posix()
 
 
+def _chevron(direction: str) -> str:
+    """A chevron in the theme's ink (the bundled one is a fixed dark grey, unseen on dark themes)."""
+    from frontend.theme import chevron_icon  # late: theme imports this module
+
+    return chevron_icon(direction, INK)
+
+
 def qcolor(hex_value: str, alpha: int = 255) -> QColor:
     c = QColor(hex_value)
     c.setAlpha(alpha)
     return c
+
+
+def use_fusion(app: QApplication) -> None:
+    """Use Qt's Fusion style, unless it is already in use. Setting a style rebuilds it for
+    every widget (seconds in a full window), so a live theme change must not repeat it.
+    (Once an app stylesheet is set, Qt wraps the style and reports no name, so whether
+    Fusion is set is remembered on the application.)"""
+    if not app.property("gee_fusion"):
+        app.setStyle("Fusion")
+        app.setProperty("gee_fusion", True)
 
 
 def apply_palette(app: QApplication) -> None:
@@ -71,7 +96,7 @@ def apply_palette(app: QApplication) -> None:
     Fusion follows the system colour scheme, which turned the light form dark: the
     scheme is set to the theme's (light or dark) instead.
     """
-    app.setStyle("Fusion")
+    use_fusion(app)
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark if palette.IS_DARK else Qt.ColorScheme.Light)
 
     p = QPalette()
@@ -106,14 +131,15 @@ def apply_palette(app: QApplication) -> None:
 # ----------------------------------------------------------------------------- stylesheet
 FIELDS = "QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit"
 
-FORM_STYLESHEET = f"""
+def _form_stylesheet():
+    return f"""
 #ParameterForm, #ParameterFormContent {{ background: {PAGE_BG}; }}
 #ParameterForm QWidget {{ font-family: "{SANS}"; font-size: 10pt; color: {TEXT}; }}
 #QueryAssistant QWidget {{ font-family: "{SANS}"; font-size: 10pt; color: {TEXT}; }}
 QToolTip {{ background: {WHITE}; color: {INK}; border: 1px solid {BORDER}; padding: 4px 6px; }}
 
 /* ---- page heading (same look as the sign-in card title) ---- */
-#ParameterForm QLabel#PageTitle {{ font-family: "{SERIF}"; font-size: 20pt; color: {INK}; }}
+#ParameterForm QLabel#PageTitle {{ font-family: "{SERIF}"; font-size: 20.6pt; color: {INK}; }}
 #ParameterForm QLabel#PageSubtitle {{ color: {MUTED}; font-size: 10pt; }}
 
 /* ---- section cards: white card, serif title + muted subtitle, thin divider ---- */
@@ -125,20 +151,21 @@ QFrame#SectionCard {{
 QFrame#SectionCard QWidget {{ background: transparent; }}
 #ParameterForm QLabel#SectionTitle {{
     font-family: "{SERIF}";
-    font-size: 13.5pt;
+    font-size: 12.7pt;
     color: {INK};
 }}
 #ParameterForm QLabel#SectionSubtitle {{ color: {MUTED}; font-size: 9pt; }}
 #ParameterForm QFrame#Divider {{ background: {BORDER}; border: none; }}
 
 /* ---- field labels / hints / errors (sign-in FormField style) ---- */
-#ParameterForm QLabel#FieldLabel {{ color: {INK}; font-weight: 600; font-size: 9.5pt; }}
-#ParameterForm QLabel#FieldHint {{ color: {SUBTLE}; font-size: 8.5pt; }}
-#ParameterForm QLabel#FieldError {{ color: {ERROR}; font-size: 8.5pt; }}
+#ParameterForm QLabel#FieldLabel {{ color: {INK}; font-weight: 600; font-size: 9pt; }}
+#ParameterForm QLabel#FieldHint {{ color: {SUBTLE}; font-size: 8pt; }}
+#ParameterForm QLabel#FieldError {{ color: {ERROR}; font-family: "{WARNING}"; font-size: 8pt; }}
 
 /* ---- status banners in the action bar ---- */
 QLabel#ErrorBanner, QLabel#SuccessBanner, QLabel#InfoBanner {{
-    border-radius: 8px; padding: 7px 12px; font-size: 9.5pt;
+    border-radius: 8px; padding: 7px 12px; font-size: 9pt;
+    font-family: "{WARNING}"; font-weight: 600;
 }}
 QLabel#ErrorBanner {{ background: {ERROR_BG}; color: {ERROR}; border: 1px solid {ERROR_BORDER}; }}
 QLabel#SuccessBanner {{ background: {SUCCESS_BG}; color: {SUCCESS}; border: 1px solid {SUCCESS_BORDER}; }}
@@ -193,7 +220,7 @@ QComboBox::drop-down, QDateEdit::drop-down {{
     subcontrol-origin: padding; subcontrol-position: center right;
     width: 24px; border: none;
 }}
-QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url("{CHEVRON_DOWN}"); width: 12px; height: 12px; }}
+QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url("{_chevron("down")}"); width: 12px; height: 12px; }}
 QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
     subcontrol-origin: border; width: 20px; border: none; background: transparent;
 }}
@@ -201,8 +228,8 @@ QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-position: top right
 QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-position: bottom right; }}
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: {MINT}; border-radius: 4px; }}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{CHEVRON_UP}"); width: 10px; height: 10px; }}
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{CHEVRON_DOWN}"); width: 10px; height: 10px; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{_chevron("up")}"); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{_chevron("down")}"); width: 10px; height: 10px; }}
 
 QComboBox QAbstractItemView {{
     background: {WHITE};
@@ -254,8 +281,8 @@ QPushButton#SegmentButton[segment="last"] {{
 }}
 QPushButton#SegmentButton:hover {{ background: {FOAM}; }}
 QPushButton#SegmentButton:checked {{
-    color: {WHITE}; border-color: {LEAF};
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {LEAF}, stop:1 {OCEAN});
+    color: {ACCENT_TEXT}; border-color: {ACCENT_FROM};
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT_FROM}, stop:1 {ACCENT_TO});
 }}
 
 /* ---- check lists ---- */
@@ -298,41 +325,39 @@ QPushButton:hover {{ background: {FOAM}; border-color: {BORDER_HOVER}; }}
 QPushButton:pressed {{ background: {MINT}; }}
 QPushButton:disabled {{ color: {SUBTLE}; border-color: {BORDER}; }}
 QPushButton#PrimaryButton {{
-    color: {WHITE}; border: none; padding: 9px 22px; border-radius: 9px; font-size: 10.5pt;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {LEAF}, stop:1 {OCEAN});
+    color: {ACCENT_TEXT}; border: none; padding: 9px 22px; border-radius: {accent.BUTTON_RADIUS}px; font-size: 10pt;
+    background: {ACCENT_SOLID};
 }}
-QPushButton#PrimaryButton:hover {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {LEAF_DARK}, stop:1 {OCEAN_DARK});
-}}
-QPushButton#PrimaryButton:pressed {{ padding-top: 10px; padding-bottom: 8px; }}
+QPushButton#PrimaryButton:hover {{ background: {ACCENT_SOLID_HOVER}; }}
+QPushButton#PrimaryButton:pressed {{ background: {ACCENT_SOLID_HOVER}; padding-top: 10px; padding-bottom: 8px; }}
 QPushButton#SecondaryButton {{
     color: {INK}; background: {WHITE}; border: 1px solid {BORDER_STRONG};
-    border-radius: 9px; padding: 8px 18px; font-size: 10.5pt;
+    border-radius: {accent.BUTTON_RADIUS}px; padding: 8px 18px; font-size: 10pt;
 }}
-QPushButton#SecondaryButton:hover {{ background: {FOAM}; border-color: {BORDER_HOVER}; }}
+QPushButton#SecondaryButton:hover {{ background: {FOAM}; border-color: {INK}; }}
 QPushButton#SecondaryButton:pressed {{ background: {MINT}; }}
 
 /* ---- bottom action bar ---- */
 #FormActionBar {{ background: {WHITE}; border-top: 1px solid {BORDER}; }}
 
 /* ---- query assistant (side panel) ---- */
-#QueryAssistant QLabel#FieldHint {{ color: {SUBTLE}; font-size: 8.5pt; }}
+#QueryAssistant QLabel#FieldHint {{ color: {SUBTLE}; font-size: 8pt; }}
 QPushButton#AssistantButton {{
     border: none; border-radius: 29px; padding: 0;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {LEAF}, stop:1 {OCEAN});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT_FROM}, stop:1 {ACCENT_TO});
 }}
 QPushButton#AssistantButton:hover {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {LEAF_DARK}, stop:1 {OCEAN_DARK});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT_FROM_HOVER}, stop:1 {ACCENT_TO_HOVER});
 }}
 QPushButton#AssistantButton:checked {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {LEAF_DARK}, stop:1 {OCEAN_DARK});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT_FROM_HOVER}, stop:1 {ACCENT_TO_HOVER});
 }}
 QFrame#AssistantPanel {{ background: {WHITE}; border: 1px solid {BORDER}; border-radius: 12px; }}
 QFrame#AssistantPanel QLabel {{ background: transparent; }}
-QLabel#AssistantTitle {{ font-family: "{SERIF}"; font-size: 13.5pt; color: {INK}; }}
+QLabel#AssistantTitle {{ font-family: "{SERIF}"; font-size: 12.7pt; color: {INK}; }}
 QPushButton#AssistantClose {{
     border: none; background: transparent; color: {MUTED};
-    font-size: 11pt; font-weight: 600; padding: 2px 6px; border-radius: 6px;
+    font-size: 10pt; font-weight: 600; padding: 2px 6px; border-radius: 6px;
 }}
 QPushButton#AssistantClose:hover {{ color: {INK}; background: {FOAM}; }}
 QPushButton#AssistantLink {{
@@ -354,7 +379,7 @@ QProgressBar#BusyBar {{
 }}
 QProgressBar#BusyBar::chunk {{
     border-radius: 2px;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {LEAF}, stop:1 {OCEAN});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT_FROM}, stop:1 {ACCENT_TO});
 }}
 
 /* ---- scrolling ---- */
@@ -369,7 +394,8 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 # ----------------------------------------------------------------------------- main window
 # Only targeted selectors here: this cascades into every page of the window.
-MAIN_WINDOW_STYLESHEET = f"""
+def _main_window_stylesheet():
+    return f"""
 QStatusBar {{
     background: {WHITE};
     border-top: 1px solid {BORDER};
@@ -380,16 +406,16 @@ QStatusBar::item {{ border: none; }}
 QStatusBar QLabel#ModeCaption {{ color: {MUTED}; padding-right: 2px; }}
 
 QToolButton#ModeSwitcher {{
-    color: {WHITE};
+    color: {ACCENT_TEXT};
     font-weight: 600;
     padding: 6px 16px;
     margin: 4px 10px 4px 4px;
     border: none;
     border-radius: 8px;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {LEAF}, stop:1 {OCEAN});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT_FROM}, stop:1 {ACCENT_TO});
 }}
 QToolButton#ModeSwitcher:hover {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {LEAF_DARK}, stop:1 {OCEAN_DARK});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT_FROM_HOVER}, stop:1 {ACCENT_TO_HOVER});
 }}
 
 QMenu#ModeMenu {{
@@ -423,12 +449,32 @@ M_TEXT = "#E7EEEA"
 M_INK = "#F3F8F5"
 M_MUTED = "#93A79D"
 M_SUBTLE = "#6E8278"
-M_ACCENT = "#A6E22E"        # lime accent
-M_ACCENT_DK = "#8CC81F"
+# M_ACCENT / M_ACCENT_DK are theme-reactive now (set in _apply_colors), so the modern
+# console's accent and buttons change with the theme like everywhere else.
 M_ACCENT_SOFT = "#1B2A1C"   # active tab / selection tint
 M_DISABLED_BG = "#141E1A"
+M_NEEDED = "#F5B83D"         # amber: required field still empty
+M_ERROR = "#FF8A80"
+_M_NAMES = ("M_BG", "M_MAP_BG", "M_FIELD", "M_BORDER", "M_BORDER_STRONG", "M_BORDER_HOVER", "M_TEXT",
+            "M_INK", "M_MUTED", "M_SUBTLE", "M_ACCENT_SOFT", "M_DISABLED_BG", "M_NEEDED", "M_ERROR")
+_M_DEFAULTS = {name: globals()[name] for name in _M_NAMES}  # the modern console's own dark colours
 
-MODERN_FORM_STYLESHEET = f"""
+
+def _apply_modern_colors() -> None:
+    """The modern console keeps its own dark colours, except in a three-colour theme: there it takes
+    its surfaces, text and lines from the theme, so the theme's two main colours fill the screen."""
+    values = dict(_M_DEFAULTS)
+    if palette.THEME in palette.THREE_COLOUR_THEMES:
+        p = palette.ACTIVE
+        values.update(M_BG=p["WHITE"], M_MAP_BG=p["PAGE_BG"], M_FIELD=p["FIELD_BG"], M_BORDER=p["BORDER"],
+                      M_BORDER_STRONG=p["BORDER_STRONG"], M_BORDER_HOVER=p["BORDER_HOVER"], M_TEXT=p["TEXT"],
+                      M_INK=p["INK"], M_MUTED=p["MUTED"], M_SUBTLE=p["SUBTLE"], M_ACCENT_SOFT=p["ACCENT_SOFT"],
+                      M_DISABLED_BG=p["DISABLED_BG"], M_NEEDED=p["LEAF"], M_ERROR=p["ERROR"])
+    globals().update(values)
+
+
+def _modern_form_stylesheet():
+    return f"""
 #ParameterForm {{ background: {M_MAP_BG}; }}
 #ModernMapPanel {{ background: {M_MAP_BG}; border-right: 1px solid {M_BORDER}; }}
 #ModernMapPanel QLabel {{ color: {M_MUTED}; }}
@@ -437,26 +483,33 @@ MODERN_FORM_STYLESHEET = f"""
 #ModernPanel QWidget {{ color: {M_TEXT}; }}
 
 /* ---- panel header ---- */
-QLabel#ModernPanelTitle {{ font-family: "{SERIF}"; font-size: 17pt; color: {M_INK}; }}
+QLabel#ModernPanelTitle {{ font-family: "{SERIF}"; font-size: 16.2pt; color: {M_INK}; }}
 QLabel#ModernPanelSubtitle {{ color: {M_MUTED}; font-size: 9pt; }}
 
 /* ---- tab strip (Area · Data · Time · Output) ---- */
 QPushButton#ModernTab {{
     color: {M_MUTED}; background: transparent; border: none;
     border-bottom: 2px solid transparent; border-radius: 0;
-    padding: 9px 10px; font-weight: 600; font-size: 9.5pt;
+    padding: 9px 10px; font-weight: 600; font-size: 9pt;
 }}
 QPushButton#ModernTab:hover {{ color: {M_TEXT}; background: {M_ACCENT_SOFT}; }}
 QPushButton#ModernTab:checked {{ color: {M_ACCENT}; border-bottom: 2px solid {M_ACCENT}; }}
+QPushButton#ModernTab[state="missing"] {{ color: {M_NEEDED}; }}
+QPushButton#ModernTab[state="missing"]:checked {{ border-bottom: 2px solid {M_NEEDED}; }}
+QPushButton#ModernTab[state="error"] {{ color: {M_ERROR}; }}
+QPushButton#ModernTab[state="error"]:checked {{ border-bottom: 2px solid {M_ERROR}; }}
+
+/* ---- "Still needed: …" links above the Submit button ---- */
+#ModernFooter QLabel#RequiredList {{ font-size: 9pt; }}
 
 /* ---- cards blend into the dark panel ---- */
 #ModernPanel QFrame#SectionCard {{ background: transparent; border: none; border-radius: 0; }}
 #ModernPanel QFrame#SectionCard QWidget {{ background: transparent; }}
-#ModernPanel QLabel#SectionTitle {{ font-family: "{SERIF}"; font-size: 13pt; color: {M_INK}; }}
-#ModernPanel QLabel#SectionSubtitle {{ color: {M_MUTED}; font-size: 8.5pt; }}
+#ModernPanel QLabel#SectionTitle {{ font-family: "{SERIF}"; font-size: 12.7pt; color: {M_INK}; }}
+#ModernPanel QLabel#SectionSubtitle {{ color: {M_MUTED}; font-size: 8pt; }}
 #ModernPanel QFrame#Divider {{ background: {M_BORDER}; }}
-#ModernPanel QLabel#FieldLabel {{ color: {M_INK}; font-weight: 600; font-size: 9.5pt; }}
-#ModernPanel QLabel#FieldHint {{ color: {M_SUBTLE}; font-size: 8.5pt; }}
+#ModernPanel QLabel#FieldLabel {{ color: {M_INK}; font-weight: 600; font-size: 9pt; }}
+#ModernPanel QLabel#FieldHint {{ color: {M_SUBTLE}; font-size: 8pt; }}
 #ModernPanel QLabel {{ color: {M_TEXT}; }}
 
 /* ---- inputs ---- */
@@ -488,13 +541,13 @@ QPushButton#ModernTab:checked {{ color: {M_ACCENT}; border-bottom: 2px solid {M_
 }}
 #ModernPanel QPushButton#SegmentButton:hover {{ background: {M_ACCENT_SOFT}; }}
 #ModernPanel QPushButton#SegmentButton:checked {{
-    color: {M_BG}; border-color: {M_ACCENT};
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {M_ACCENT}, stop:1 {M_ACCENT_DK});
+    color: {ACCENT_TEXT}; border-color: {M_ACCENT};
+    background: {M_ACCENT};
 }}
 
 /* ---- secondary buttons (Reset, Browse, Import, Find place) ---- */
 #ModernPanel QPushButton#SecondaryButton, #ModernFooter QPushButton#SecondaryButton {{
-    color: {M_TEXT}; background: {M_FIELD}; border: 1px solid {M_BORDER_STRONG}; border-radius: 9px;
+    color: {M_TEXT}; background: {M_FIELD}; border: 1px solid {M_BORDER_STRONG}; border-radius: {accent.BUTTON_RADIUS}px;
 }}
 #ModernPanel QPushButton#SecondaryButton:hover, #ModernFooter QPushButton#SecondaryButton:hover {{
     background: {M_ACCENT_SOFT}; border-color: {M_BORDER_HOVER};
@@ -503,10 +556,10 @@ QPushButton#ModernTab:checked {{ color: {M_ACCENT}; border-bottom: 2px solid {M_
 /* ---- footer with the Run analysis button ---- */
 #ModernFooter {{ background: {M_BG}; border-top: 1px solid {M_BORDER}; }}
 #ModernFooter QPushButton#PrimaryButton {{
-    color: {M_BG}; border: none; border-radius: 9px; padding: 10px 22px; font-size: 10.5pt; font-weight: 700;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {M_ACCENT}, stop:1 {M_ACCENT_DK});
+    color: {ACCENT_TEXT}; border: none; border-radius: {accent.BUTTON_RADIUS}px; padding: 10px 22px; font-size: 10pt; font-weight: 700;
+    background: {M_ACCENT};
 }}
-#ModernFooter QPushButton#PrimaryButton:hover {{ background: {M_ACCENT}; }}
+#ModernFooter QPushButton#PrimaryButton:hover {{ background: {M_ACCENT_DK}; }}
 #ModernFooter QPushButton#PrimaryButton:pressed {{ padding-top: 11px; padding-bottom: 9px; }}
 
 /* ---- checkboxes / radios inside the panel ---- */
@@ -539,7 +592,8 @@ QPushButton#ModernTab:checked {{ color: {M_ACCENT}; border-bottom: 2px solid {M_
 
 # The signed-in window chrome around a modern query-input page: the kept-requests dock,
 # the status bar and the mode switcher, darkened to match the modern panel.
-MODERN_WINDOW_STYLESHEET = f"""
+def _modern_window_stylesheet():
+    return f"""
 QMainWindow, QDockWidget {{ background: {M_BG}; }}
 QDockWidget {{ color: {M_INK}; titlebar-close-icon: none; titlebar-normal-icon: none; }}
 QDockWidget::title {{
@@ -555,11 +609,110 @@ QDockWidget QListWidget, QDockWidget QPlainTextEdit {{
 }}
 QDockWidget QListWidget::item:selected {{ background: {M_ACCENT_SOFT}; color: {M_INK}; }}
 QDockWidget QPushButton#PrimaryButton {{
-    color: {M_BG}; border: none; border-radius: 9px; padding: 9px 18px; font-weight: 700;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {M_ACCENT}, stop:1 {M_ACCENT_DK});
+    color: {ACCENT_TEXT}; border: none; border-radius: {accent.BUTTON_RADIUS}px; padding: 9px 18px; font-weight: 700;
+    background: {M_ACCENT};
 }}
-QDockWidget QPushButton#PrimaryButton:hover {{ background: {M_ACCENT}; }}
+QDockWidget QPushButton#PrimaryButton:hover {{ background: {M_ACCENT_DK}; }}
 QDockWidget QPushButton#PrimaryButton:disabled {{ background: {M_DISABLED_BG}; color: {M_SUBTLE}; }}
 QStatusBar {{ background: {M_MAP_BG}; border-top: 1px solid {M_BORDER}; color: {M_MUTED}; min-height: 40px; }}
 QStatusBar::item {{ border: none; }}
 """
+
+
+# ----------------------------------------------------------------------------- studio layout
+# A third layout: a left nav rail of sections, the chosen section's card in the centre and a
+# persistent map-preview card on the right, over the theme's light "workspace" canvas. Its
+# buttons use the theme accent (S_ACCENT_* are set in _apply_colors), so they change with the theme.
+def _fb():
+    from frontend import fieldbook  # late: fieldbook imports theme
+
+    return fieldbook
+
+
+def _studio_form_stylesheet():
+    return f"""
+/* ---- header ---- */
+#ParameterForm QLabel#StudioTitle {{ font-family: "{SERIF}"; font-size: 20.6pt; color: {INK}; }}
+#ParameterForm QLabel#StudioSubtitle {{ color: {MUTED}; font-size: 10pt; }}
+#ParameterForm QLabel#StudioStepTitle {{ font-family: "{SERIF}"; font-size: 16.2pt; color: {INK}; }}
+
+/* ---- the form's index: field-book tabs (Area, Data, Time, Output) ---- */
+#StudioRail {{ background: transparent; border-right: 1px solid {BORDER}; }}
+#StudioRail QLabel#StudioRailKicker {{ color: {_fb().division("work")}; font-size: 9pt; font-weight: 600; }}
+QPushButton#StudioNav {{
+    text-align: left; color: {TEXT}; background: transparent;
+    border: 1px solid transparent; border-radius: {accent.BUTTON_RADIUS}px;
+    padding: 10px 14px; font-weight: 600; font-size: 10pt;
+}}
+QPushButton#StudioNav:hover {{ background: {FOAM}; color: {INK}; }}
+QPushButton#StudioNav:checked {{ color: {INK}; background: {WHITE}; border: 1px solid {_fb().SPINE}; }}
+QPushButton#StudioNav[state="missing"] {{ color: {_fb().yellow_ink()}; }}
+QPushButton#StudioNav[state="error"] {{ color: {ERROR}; }}
+
+/* ---- map preview: a page of the book ---- */
+#StudioMapCard {{ background: {WHITE}; border: 1px solid {BORDER}; border-radius: {_fb().CARD_RADIUS}px; }}
+#StudioMapCard QLabel#StudioMapCaption {{ color: {MUTED}; font-size: 9pt; }}
+
+/* ---- footer action bar ---- */
+#StudioFooter {{ background: {WHITE}; border-top: 1px solid {BORDER}; }}
+
+/* ---- signature accent: primary / segmented / assistant buttons go indigo→violet ---- */
+#ParameterForm QPushButton#PrimaryButton, #StudioFooter QPushButton#PrimaryButton {{
+    color: {S_ACCENT_TEXT}; border: none; padding: 10px 24px; border-radius: 10px;
+    font-size: 10pt; font-weight: 700;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM}, stop:1 {S_ACCENT_TO});
+}}
+#ParameterForm QPushButton#PrimaryButton:hover, #StudioFooter QPushButton#PrimaryButton:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM_HOVER}, stop:1 {S_ACCENT_TO_HOVER});
+}}
+#ParameterForm QPushButton#SegmentButton:checked {{
+    color: {S_ACCENT_TEXT}; border-color: {S_ACCENT_FROM};
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM}, stop:1 {S_ACCENT_TO});
+}}
+#ParameterForm QProgressBar#BusyBar::chunk {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM}, stop:1 {S_ACCENT_TO});
+}}
+"""
+
+
+# The signed-in window chrome around a studio query-input page: it stays light, but the dock's
+# "Start Download" button and the mode switcher take the studio accent so the window reads as one piece.
+def _studio_window_stylesheet():
+    return f"""
+QToolButton#ModeSwitcher {{
+    color: {S_ACCENT_TEXT};
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM}, stop:1 {S_ACCENT_TO});
+}}
+QToolButton#ModeSwitcher:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM_HOVER}, stop:1 {S_ACCENT_TO_HOVER});
+}}
+QDockWidget QPushButton#PrimaryButton {{
+    color: {S_ACCENT_TEXT}; border: none; border-radius: {accent.BUTTON_RADIUS}px; padding: 9px 18px; font-weight: 700;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM}, stop:1 {S_ACCENT_TO});
+}}
+QDockWidget QPushButton#PrimaryButton:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {S_ACCENT_FROM_HOVER}, stop:1 {S_ACCENT_TO_HOVER});
+}}
+"""
+
+
+# Built from the active theme; refresh() rebuilds them all for a live theme change.
+FORM_STYLESHEET = MAIN_WINDOW_STYLESHEET = MODERN_FORM_STYLESHEET = ""
+MODERN_WINDOW_STYLESHEET = STUDIO_FORM_STYLESHEET = STUDIO_WINDOW_STYLESHEET = ""
+
+
+def refresh() -> None:
+    """Recompute the colours and rebuild every stylesheet from the active palette."""
+    global FORM_STYLESHEET, MAIN_WINDOW_STYLESHEET, MODERN_FORM_STYLESHEET
+    global MODERN_WINDOW_STYLESHEET, STUDIO_FORM_STYLESHEET, STUDIO_WINDOW_STYLESHEET
+    _apply_colors()
+    _apply_modern_colors()
+    FORM_STYLESHEET = _form_stylesheet()
+    MAIN_WINDOW_STYLESHEET = _main_window_stylesheet()
+    MODERN_FORM_STYLESHEET = _modern_form_stylesheet()
+    MODERN_WINDOW_STYLESHEET = _modern_window_stylesheet()
+    STUDIO_FORM_STYLESHEET = _studio_form_stylesheet()
+    STUDIO_WINDOW_STYLESHEET = _studio_window_stylesheet()
+
+
+refresh()

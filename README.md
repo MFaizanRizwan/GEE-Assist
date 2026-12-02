@@ -78,7 +78,8 @@ whatever was never entered in the app.
     Stop running command; Check everything, Verify Earth Engine sign-in, Sign in to Earth Engine…,
     Verify my session, Watch download progress, Download speed chart, List downloads and gkonsol help,
     which run that command in the terminal; Command reference (opens docs/GKONSOL.md)
-  - **Options**: Download chunk size…, Manage users… (administrators)
+  - **Options**: Download chunk size…, Manage users… (administrators), Notifications (see
+    *Running in the background*)
   - **Help**: Rate, feedback or suggestion…, About GEE-Assist
 - Navigation is in a side bar on the left: **Query Input**, **Downloads**, **Analysis**, **AI
   Explanation** and **Terminal**, each with an icon that animates while the pointer is over it (a
@@ -103,6 +104,27 @@ whatever was never entered in the app.
   it in the search box and press Enter), **add a user**, edit a user's details including their email
   (a new address must be verified again), change roles, reset passwords, enable / disable and
   **delete** accounts. Your own account is changed from the account page instead.
+
+### Running in the background
+
+- Closing the window (its **X** button or Alt+F4) does not quit GEE-Assist: the window hides and the
+  app keeps running from its icon in the notification area (system tray). Downloads, analyses and
+  predictions that are running carry on. The first time, a notification says so.
+- Click the tray icon (or start GEE-Assist again from its shortcut) to bring the window back; only one
+  copy of the app runs at a time. Right-click the icon for **Open GEE-Assist**, the notification
+  switches and **Quit GEE-Assist**. **File → Exit** (Ctrl+Q) and signing out still close it.
+- A notification says when a download completes or stops, and when an analysis or prediction
+  finishes or fails, whenever you are not looking at its page: the window hidden, minimised or behind
+  other windows, or showing another page (e.g. a download finishes while you are on Analysis).
+  Clicking it opens that page. Turn these off with **Options → Notifications → Notify when downloads and analyses finish**
+  (or from the tray icon's menu).
+- **Administrators** are also told when a user sends a payment for GEE-Assist Pro (the app checks
+  for new ones every minute); clicking the notification opens the payments to review. Turn it off
+  with **Options → Notifications → Notify about Pro requests**.
+- Running in the background can be turned off in **Options → Settings…** (section *Running in the
+  background*, with the two notification switches) or from the tray icon's menu (**Keep running when
+  the window is closed**). Then closing the window quits GEE-Assist, as File → Exit does.
+- The choices are kept in `workspace/notifications.json` (all on unless turned off).
 
 ## Projects
 

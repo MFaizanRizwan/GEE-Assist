@@ -1,7 +1,7 @@
 """Ask the user to rate GEE-Assist, send feedback or suggest a feature.
 
 The choice opens the matching tab of the website's community page in the browser,
-e.g. ``http://localhost:5173/community?tab=feedback`` (the address is ``WEB_APP_URL``).
+e.g. ``https://gee-assist-web.vercel.app/community?tab=feedback`` (the address is ``WEB_APP_URL``).
 The tabs are the website's: ``rate``, ``feedback`` and ``suggest``.
 """
 
@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayo
 
 from backend.config.settings import get_settings
 from frontend import theme
+from frontend import theming
 
 RATE, FEEDBACK, SUGGEST = "rate", "feedback", "suggest"
 
@@ -25,9 +26,10 @@ CHOICES: dict[str, tuple[str, str, str]] = {
     SUGGEST: ("Suggest a feature", "Tell us what to build next.", "✦"),
 }
 
-STYLESHEET = f"""
+def _stylesheet():
+    return f"""
 QDialog {{ background: {theme.WHITE}; }}
-QLabel#FeedbackTitle {{ font-family: "{theme.SERIF}"; font-size: 16pt; color: {theme.INK}; }}
+QLabel#FeedbackTitle {{ font-family: "{theme.SERIF}"; font-size: 16.2pt; color: {theme.INK}; }}
 QPushButton#FeedbackChoice {{
     background: {theme.FIELD_BG}; border: 1px solid {theme.BORDER}; border-radius: 10px;
     padding: 12px 14px; text-align: left; color: {theme.INK};
@@ -56,7 +58,7 @@ class FeedbackDialog(QDialog):
         self.setWindowTitle("Help us improve GEE-Assist")
         self.setModal(True)
         self.setMinimumWidth(440)
-        self.setStyleSheet(STYLESHEET)
+        theming.styled(self, _stylesheet)
         self._open_url = open_url or QDesktopServices.openUrl
         self._base_url = base_url
         self.choice: str | None = None

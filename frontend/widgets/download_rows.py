@@ -149,6 +149,8 @@ class JobRow(QFrame):
         self.title = QLabel(objectName="JobTitle")
         self.details = QLabel(objectName="Muted")
         self.chunks = QLabel(objectName="Muted")
+        for label in (self.title, self.details):  # on narrow pages these are clipped, not the progress figures
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, label.sizePolicy().verticalPolicy())
         names = QVBoxLayout()
         names.setSpacing(2)
         names.addWidget(self.title)
@@ -210,9 +212,10 @@ class JobRow(QFrame):
         self.eta.setText(f"ETA: {format_eta(job.eta_seconds)}" if job.status == JOB_RUNNING else "")
         self.size.setText(f"{format_size(job.downloaded_bytes)} / {format_size(job.total_bytes)}")
         self.bar.setValue(round(job.progress * 1000))
-        self.bar.setProperty("state", job.status)
-        self.bar.style().unpolish(self.bar)
-        self.bar.style().polish(self.bar)
+        for widget in (self.bar, self.status):  # the stylesheet colours them by state
+            widget.setProperty("state", job.status)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
 
         self.error.setText(job.error)
         self.error.setVisible(bool(job.error))

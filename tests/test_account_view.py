@@ -134,8 +134,8 @@ class AccountFacade:
 
         self.calls.append(("update", user))
         result = ValidationDTO()
-        if user.username == "taken":
-            result.add_error("username", "Username is already taken")
+        if user.phone_number == "+923000000000":
+            result.add_error("phone_number", "Phone number is already taken")
             return result
         self.user = dataclasses.replace(user, full_name=" ".join(user.full_name.split()))  # tidied, as the server does
         result.message = "Your details were saved."
@@ -225,12 +225,13 @@ def test_saving_a_new_name_updates_the_page_and_the_window(page):
     assert card.banner.text() == "Your details were saved." and changed[0].full_name == "Ayesha Kiran Khan"
 
 
-def test_a_taken_username_shows_under_the_username(page):
+def test_a_taken_phone_number_shows_under_the_phone_number(page):
+    # (Usernames cannot be changed once set, so a field the server can refuse is the phone number.)
     card, _ = page
-    _type(card.editors["username"], "taken")
+    _type(card.editors["phone_number"], "+923000000000")
     card.save_button.click()
-    assert _wait(lambda: not card.editors["username"].error.isHidden())
-    assert card.editors["username"].error.text() == "Username is already taken"
+    assert _wait(lambda: not card.editors["phone_number"].error.isHidden())
+    assert card.editors["phone_number"].error.text() == "Phone number is already taken"
     assert not card.save_bar.isHidden()  # still unsaved
 
 

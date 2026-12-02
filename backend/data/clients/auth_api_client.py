@@ -163,6 +163,31 @@ class AuthApiClient(IAuthApiClient):
             "PATCH", f"/admin/users/{user_id}/status", token=access_token, json={"is_active": is_active}
         )
 
+    # ------------------------------------------------------------- GEE-Assist Pro
+    def pro_plan(self, access_token: str) -> dict[str, Any]:
+        return self._request("GET", "/payments/plan", token=access_token)
+
+    def submit_payment(self, access_token: str, payload: dict[str, str]) -> dict[str, Any]:
+        return self._request("POST", "/payments", token=access_token, json=payload)
+
+    def my_payments(self, access_token: str, skip: int = 0, limit: int = 20) -> dict[str, Any]:
+        return self._request("GET", "/payments/me", token=access_token, params={"skip": skip, "limit": limit})
+
+    def list_payments(
+        self, access_token: str, status: str | None = None, skip: int = 0, limit: int = 50
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"skip": skip, "limit": limit}
+        if status:
+            params["status"] = status
+        return self._request("GET", "/admin/payments", token=access_token, params=params)
+
+    def review_payment(
+        self, access_token: str, payment_id: str, approve: bool, note: str | None = None
+    ) -> dict[str, Any]:
+        return self._request(
+            "PATCH", f"/admin/payments/{payment_id}", token=access_token, json={"approve": approve, "note": note}
+        )
+
     # ----------------------------------------------------------------- helpers
     def _send(self, method: str, path: str, *, token: str | None = None, **kwargs: Any) -> httpx.Response:
         headers = {"Authorization": f"Bearer {token}"} if token else None

@@ -30,6 +30,7 @@ from backend.exceptions import GeeAssistError, ProjectError
 from frontend import theme
 from frontend.widgets.form_widgets import Banner, BusyButton, FormField
 from frontend.workers.task_worker import run_task
+from frontend.error_log import error_text
 
 
 class ProjectDialog(QDialog):
@@ -46,7 +47,7 @@ class ProjectDialog(QDialog):
         self.setStyleSheet(f"QDialog {{ background: {theme.WHITE}; }}")
 
         heading = QLabel(title)
-        heading.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 16pt; color: {theme.INK};")
+        heading.setStyleSheet(f"font-family: '{theme.SERIF}'; font-size: 16.2pt; color: {theme.INK};")
         intro = QLabel(subtitle, objectName="Muted")
         intro.setWordWrap(True)
         self.banner = Banner()
@@ -251,7 +252,7 @@ class ProjectActions(QObject):
 
     def _on_move_failed(self, exc: Exception) -> None:
         QApplication.restoreOverrideCursor()
-        self.warn("Move project", str(exc) if isinstance(exc, GeeAssistError) else "The project could not be moved.")
+        self.warn("Move project", error_text(exc, "The project could not be moved."))
 
     def close_project(self) -> None:
         self._facade.close_project()

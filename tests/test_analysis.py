@@ -193,7 +193,51 @@ def test_nvidia_with_a_broken_cuda_uses_the_cpu():
         raise RuntimeError("CUDA driver version is insufficient")
 
     backend = select_backend([classify("NVIDIA GeForce RTX 3060")], load_cupy=broken)
-    assert not backend.uses_gpu and "CUDA did not start" in backend.device.reason
+    assert not backend.uses_gpu and "driver is too old" in backend.device.reason   # what to do about it
+
+    def other():
+        raise RuntimeError("cudaErrorUnknown")
+
+    backend = select_backend([classify("NVIDIA GeForce RTX 3060")], load_cupy=other)
+    assert not backend.uses_gpu and "CUDA did not start (cudaErrorUnknown)" in backend.device.reason
+
+
+def test_the_installed_app_never_tells_users_to_run_pip(monkeypatch):
+    """The installed app ships CuPy and CUDA: a user cannot "pip install" anything into it."""
+    from backend.business.analysis import compute_device
+    from backend.business.prediction import device as prediction_device
+
+    monkeypatch.setattr(compute_device, "FROZEN", True)
+    monkeypatch.setattr(prediction_device, "FROZEN", True)
+
+    def missing():
+        raise ImportError("no cupy")
+
+    def other():
+        raise RuntimeError("cudaErrorUnknown")
+
+    card = [classify("NVIDIA GeForce RTX 2060 SUPER")]
+    reasons = [select_backend(card, load_cupy=load).device.reason for load in (missing, other)]
+    reasons.append(prediction_device.select_prediction_device(
+        card, xgboost_cuda=lambda: True, torch_cuda=lambda: "", torch_installed=lambda: True).reason)
+    assert all("pip" not in reason for reason in reasons), reasons
+    assert "Reinstall GEE-Assist" in reasons[0] and "Update the NVIDIA driver" in reasons[1]
+    assert "XGBoost models train on" in reasons[2]
+
+
+def test_the_installed_app_uses_its_own_cuda_folder(monkeypatch, tmp_path):
+    from backend.business.analysis import compute_device
+
+    (tmp_path / "cuda" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(compute_device, "FROZEN", True)
+    monkeypatch.setattr(compute_device, "BUNDLED_CUDA", tmp_path / "cuda")
+    monkeypatch.setattr(compute_device, "_dll_directories", [None])      # no real DLL folder registered
+    monkeypatch.setenv("CUDA_PATH", "D:/an-older-cuda-toolkit-v11.8")
+    assert compute_device.use_bundled_cuda()
+    assert compute_device.os.environ["CUDA_PATH"] == str(tmp_path / "cuda")   # never another toolkit version
+    monkeypatch.setattr(compute_device, "FROZEN", False)
+    monkeypatch.setenv("CUDA_PATH", "unchanged")
+    assert not compute_device.use_bundled_cuda() and compute_device.os.environ["CUDA_PATH"] == "unchanged"
 
 
 def test_gpu_can_be_turned_off():

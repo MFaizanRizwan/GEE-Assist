@@ -38,7 +38,7 @@ class FakeServer:
         self.users = {u["id"]: dict(u) for u in (ME, ADMIN, OTHER)}
         self.calls = []
 
-    def login(self, username, password):
+    def login(self, username, password, app_version=None):  # the app sends its version since 2a3e279
         return {"access_token": "access1", "refresh_token": "refresh1", "expires_in": 1800,
                 "user": self.users[self.signed_in["id"]]}
 
@@ -107,12 +107,12 @@ def _edit(service, **changes):
 # ------------------------------------------------------------- your own details
 def test_user_saves_tidied_details_and_sees_them_at_once(user):
     service, server = user
-    result = service.update_user(_edit(service, full_name="  Ayesha   Kiran Khan ", username=" Ayesha.K ",
+    result = service.update_user(_edit(service, full_name="  Ayesha   Kiran Khan ",
                                        phone_number="+92 300 765 4321"))
     assert result.is_valid and result.message == "Your details were saved."
     assert server.calls[-1][2]["full_name"] == "Ayesha Kiran Khan"
     me = service.current_user
-    assert (me.username, me.phone_number) == ("ayesha.k", "+923007654321")
+    assert (me.full_name, me.phone_number) == ("Ayesha Kiran Khan", "+923007654321")
 
 
 def test_invalid_details_are_reported_per_field_and_not_sent(user):
@@ -123,10 +123,11 @@ def test_invalid_details_are_reported_per_field_and_not_sent(user):
     assert server.calls == []
 
 
-def test_a_taken_username_comes_back_as_a_field_error(user):
-    service, _ = user
+def test_a_username_cannot_be_changed_once_set(user):
+    service, server = user
     result = service.update_user(_edit(service, username="bilal"))
-    assert result.errors == {"username": "Username is already taken"}
+    assert result.errors == {"username": "Username cannot be changed once set"}
+    assert server.calls == []  # refused before anything is sent
     assert service.current_user.username == "ayesha"  # unchanged
 
 

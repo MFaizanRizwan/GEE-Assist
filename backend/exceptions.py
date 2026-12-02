@@ -37,6 +37,13 @@ class GEERequestTooHeavyError(GEEError):
     """
 
 
+class ProRequiredError(GeeAssistError):
+    """The AI features (query assistant, AI explanation) need GEE-Assist Pro, and the user has none.
+
+    Administrators always have Pro; users buy it for a month at a time.
+    """
+
+
 class PlaceSearchError(GeeAssistError):
     """A city / region / country could not be looked up, or has no boundary to use as an AOI."""
 class MapError(GeeAssistError):
@@ -56,6 +63,37 @@ class ProjectError(GeeAssistError):
     def __init__(self, message: str, field: str | None = None):
         super().__init__(message)
         self.field = field
+
+
+class VectorError(GeeAssistError):
+    """A shapefile cannot be shown: it is missing, unreadable, has no geometry, or cannot be reprojected."""
+
+
+class TerrainError(GeeAssistError):
+    """A DEM cannot be used: it is missing, unreadable, has no elevation band, or a surface cannot be derived."""
+
+
+class InterpolationError(GeeAssistError):
+    """A surface cannot be interpolated: no sample points, no numeric field, or bad parameters."""
+
+
+class UpdateError(GeeAssistError):
+    """The app could not update itself: the download failed or was not a valid release, or the
+    new version could not be put in place. The running app is left as it was."""
+
+    def __init__(self, message: str, web_page: bool = False):
+        super().__init__(message)
+        self.web_page = web_page   # the link opens a web page: show it in the browser instead
+
+
+class PredictionError(GeeAssistError):
+    """A prediction cannot be made: too few dates, files that do not cover the same place, a
+    missing band or labels, or every chosen algorithm failed."""
+
+
+class CatalogError(GeeAssistError):
+    """A dataset could not be fetched from a provider: the download failed, the file was empty,
+    or Earth Engine returned no features for the area."""
 
 
 class ExplanationError(GeeAssistError):

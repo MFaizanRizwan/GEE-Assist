@@ -45,6 +45,23 @@
   ).addTo(map);
   L.control.scale().addTo(map);
 
+  // Keep Leaflet's size in sync with the container. Qt creates (and, in the modern
+  // layout, reparents) the web view at a size that changes after the map is built, so
+  // without this Leaflet keeps its first size and only tiles part of the widget,
+  // leaving the rest grey. A ResizeObserver reloads tiles for the real size instead.
+  function refreshMapSize() {   // never re-measure a 0 x 0 (hidden) page: Leaflet can hang on it
+    var el = document.getElementById('map');
+    if (el && el.clientWidth > 0 && el.clientHeight > 0) map.invalidateSize(false);
+  }
+  window.addEventListener('resize', refreshMapSize);
+  if (window.ResizeObserver) {
+    var resizePending = null;
+    new ResizeObserver(function () {
+      if (resizePending) cancelAnimationFrame(resizePending);
+      resizePending = requestAnimationFrame(refreshMapSize);  // debounced: avoids the loop warning
+    }).observe(document.getElementById('map'));
+  }
+
   // Layers: user-drawn shape (draw mode) and imported GeoJSON outline (file mode)
   var drawn = new L.FeatureGroup().addTo(map);
   var footprint = L.geoJSON(null, { style: { color: '#e67e22', weight: 2, fillOpacity: 0.15 } }).addTo(map);
@@ -93,7 +110,33 @@
     }
   }
 
+  // A plain click (no drag) with the rectangle/circle tool makes a zero-size shape — not an AOI.
+  // Leaflet.draw still fires "created" for it, which would drop a stray rectangle on the map.
+  function isDegenerate(layer) {
+    if (layer instanceof L.Circle) return !(layer.getRadius() > 0);
+    if (layer instanceof L.Rectangle) {
+      var b = layer.getBounds();
+      return b.getWest() === b.getEast() || b.getSouth() === b.getNorth();
+    }
+    return false;
+  }
+
+  // Disarm every draw/edit tool, so a shape set from code (a place search) — or a tool that
+  // Leaflet.draw leaves armed after a draw — can't fire on the next map click.
+  function cancelDraw() {
+    try {
+      var toolbars = drawControl && drawControl._toolbars;
+      if (!toolbars) return;
+      Object.keys(toolbars).forEach(function (key) {
+        var bar = toolbars[key];
+        if (bar && typeof bar.disable === 'function') bar.disable();
+      });
+    } catch (err) { /* leaflet.draw internals absent: nothing to cancel */ }
+  }
+
   map.on(L.Draw.Event.CREATED, function (e) {
+    cancelDraw();                 // never stay in drawing mode after one shape
+    if (isDegenerate(e.layer)) return;   // a stray click, not a drawn AOI
     drawn.clearLayers();          // one AOI at a time
     drawn.addLayer(e.layer);
     emitShape(e.layer);
@@ -104,10 +147,12 @@
   // ---- called from Python ----
   var mode = null;
   function setMode(newMode) {
+    cancelDraw();
     if (newMode === mode) return;
     mode = newMode;
     if (mode === 'draw') {
       map.addControl(drawControl);
+      cancelDraw();   // some Leaflet.draw builds arm the first tool on add — undo that
       hint.addTo(map);
       map.removeLayer(footprint);
       map.addLayer(drawn);
@@ -120,6 +165,7 @@
   }
 
   function setBbox(west, south, east, north, fit) {
+    cancelDraw();
     drawn.clearLayers();
     var rect = L.rectangle([[south, west], [north, east]], shapeStyle);
     drawn.addLayer(rect);
@@ -129,6 +175,7 @@
   // A place's exact boundary (Polygon / MultiPolygon). Each polygon joins the drawn
   // group on its own, so the edit / delete tools work on it like a drawn shape.
   function setShape(text, fit) {
+    cancelDraw();
     drawn.clearLayers();
     L.geoJSON(JSON.parse(text), { style: function () { return shapeStyle; } })
       .eachLayer(function (layer) { drawn.addLayer(layer); });
@@ -152,15 +199,33 @@
     return div;
   };
 
-  function showImage(url, west, south, east, north, title, opacity) {
+  // controls === false: no box on the map (the window around it has its own opacity control)
+  function showImage(url, west, south, east, north, title, opacity, controls) {
     clearImage();
     image = L.imageOverlay(url, [[south, west], [north, east]], { opacity: opacity }).addTo(map);
-    imageBox.addTo(map);
-    var box = imageBox.getContainer();
-    box.querySelector('.overlay-title').textContent = title;
-    box.querySelector('input').value = Math.round(opacity * 100);
+    if (controls !== false) {
+      imageBox.addTo(map);
+      var box = imageBox.getContainer();
+      box.querySelector('.overlay-title').textContent = title;
+      box.querySelector('input').value = Math.round(opacity * 100);
+    }
     map.fitBounds(image.getBounds());
   }
+
+  function setImageOpacity(opacity) { if (image) image.setOpacity(opacity); }
+
+  // The pointer over the laid-over picture, so Python can show the value there.
+  var pointerInside = false;
+  map.on('mousemove', function (e) {
+    var inside = image !== null && image.getBounds().contains(e.latlng);
+    if (inside && bridge && bridge.pointerMoved) bridge.pointerMoved(e.latlng.lng, e.latlng.lat);
+    else if (!inside && pointerInside && bridge && bridge.pointerLeft) bridge.pointerLeft();
+    pointerInside = inside;
+  });
+  map.on('mouseout', function () {
+    if (pointerInside && bridge && bridge.pointerLeft) bridge.pointerLeft();
+    pointerInside = false;
+  });
 
   function clearImage() {
     if (image) { map.removeLayer(image); image = null; }
